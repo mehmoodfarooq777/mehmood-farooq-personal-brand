@@ -8,6 +8,7 @@ import {
 } from '../src/data/siteConfig.ts';
 import {
   buildValidatedPlainSnapshot,
+  findSiteConfigRuleViolation,
   SITE_CONFIG_ALLOWED_KEYS,
   validateContentBeforeSave,
 } from '../src/lib/siteConfigValidation.ts';
@@ -186,11 +187,119 @@ test('DEFAULT_LIVE_CONTENT and normalized legacy siteConfig payloads pass valida
   );
 });
 
-test('AdminDashboard refreshes Firebase ID token after email verification reload and before writes', () => {
+test('AdminDashboard reloads user and forces ID token claim verification before writes', () => {
   const dashboardSrc = readProjectFile('src/components/AdminDashboard.tsx');
+  const firebaseSrc = readProjectFile('src/lib/firebase.ts');
   assert.ok(dashboardSrc.includes('await auth.currentUser.reload();'));
   assert.ok(dashboardSrc.includes('await auth.currentUser.getIdToken(true);'));
-  assert.ok(dashboardSrc.includes('await user.getIdToken();'));
+  assert.ok(
+    /ensureVerifiedAdminSession\(\s*'publishChanges\(siteConfig\/public\)'\s*\)/.test(
+      dashboardSrc
+    )
+  );
+  assert.ok(dashboardSrc.includes("ensureVerifiedAdminSession('saveDraft(siteConfig/draft)')"));
+  assert.ok(firebaseSrc.includes('await currentUser.reload();'));
+  assert.ok(firebaseSrc.includes('await currentUser.getIdTokenResult(true);'));
+  assert.ok(firebaseSrc.includes('tokenResult.claims.email_verified === true'));
+});
+
+test('firestore.rules siteConfig allow create and allow update allowlists exactly match client payload keys', () => {
+  const rules = readProjectFile('firestore.rules');
+  const expectedKeys = [
+    ...SITE_CONFIG_ALLOWED_KEYS,
+    'updatedByUid',
+    'updatedAt',
+  ].sort();
+
+  const extractList = (markerRegex: RegExp): string[] => {
+    const match = rules.match(markerRegex);
+    assert.ok(match && match[1], `Could not find list matching ${markerRegex}`);
+    return Array.from(match[1].matchAll(/'([^']+)'/g)).map((m) => m[1]).sort();
+  };
+
+  assert.ok(
+    /function isValidSiteConfig\(data\) \{\s*return data\.keys\(\)\.size\(\) == 57/.test(
+      rules
+    )
+  );
+  const hasOnlyKeys = extractList(/function isValidSiteConfig\(data\) \{[\s\S]*?data\.keys\(\)\.hasOnly\(\[([\s\S]*?)\]\)/);
+  const updateChangedKeys = extractList(/match \/siteConfig\/\{docId\}[\s\S]*?changedKeys\(\)\.hasOnly\(\[([\s\S]*?)\]\)/);
+
+  assert.deepEqual(hasOnlyKeys, expectedKeys);
+  assert.deepEqual(updateChangedKeys, expectedKeys);
+
+  assert.ok(
+    /match \/siteConfig\/\{docId\}[\s\S]*allow create: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(incoming\(\)\)/.test(
+      rules
+    )
+  );
+  assert.ok(
+    /match \/siteConfig\/\{docId\}[\s\S]*allow update: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(incoming\(\)\)/.test(
+      rules
+    )
+  );
+});
+
+test('findSiteConfigRuleViolation accepts valid payloads and blocks shadow keys, missing keys, and invalid values', () => {
+  const validPayload: Record<string, unknown> = {
+    ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+    updatedByUid: '3T60f9lm9xZtHzEkYxOSUwrYKLa2',
+    updatedAt: 'SERVER_TIMESTAMP',
+  };
+  assert.equal(
+    findSiteConfigRuleViolation(validPayload, '3T60f9lm9xZtHzEkYxOSUwrYKLa2'),
+    null
+  );
+
+  assert.match(
+    findSiteConfigRuleViolation(
+      { ...validPayload, isSuperAdmin: true },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ) || '',
+    /Unexpected shadow key/
+  );
+
+  const missingKeyPayload = { ...validPayload };
+  delete missingKeyPayload.pageSeo;
+  assert.match(
+    findSiteConfigRuleViolation(missingKeyPayload, '3T60f9lm9xZtHzEkYxOSUwrYKLa2') || '',
+    /Missing required siteConfig key/
+  );
+
+  assert.match(
+    findSiteConfigRuleViolation(
+      { ...validPayload, publicEmail: 'not-an-email' },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ) || '',
+    /publicEmail/
+  );
+
+  assert.match(
+    findSiteConfigRuleViolation(
+      { ...validPayload, welcomeBgColor: '#123' },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ) || '',
+    /welcomeBgColor/
+  );
+});
+
+test('handlePublishConfirmed attributes CREATE vs UPDATE separately across siteConfig/draft, siteConfig/public, siteVersions, journeyStages, and principles', () => {
+  const dashboardSrc = readProjectFile('src/components/AdminDashboard.tsx');
+  const publishStart = dashboardSrc.indexOf('async function handlePublishConfirmed()');
+  const publishEnd = dashboardSrc.indexOf('async function handleDiscardDraftLoadLive()');
+  assert.ok(publishStart !== -1 && publishEnd > publishStart);
+  const publishFn = dashboardSrc.slice(publishStart, publishEnd);
+
+  assert.ok(publishFn.includes("currentPath = 'siteConfig/draft';"));
+  assert.ok(publishFn.includes("currentPath = 'siteConfig/public';"));
+  assert.ok(publishFn.includes('currentPath = `siteVersions/${versionId}`;'));
+  assert.ok(publishFn.includes("currentPath = 'journeyStages';"));
+  assert.ok(publishFn.includes("currentPath = 'principles';"));
+  assert.ok(publishFn.includes('OperationType.CREATE'));
+  assert.ok(publishFn.includes('OperationType.UPDATE'));
+  assert.ok(
+    publishFn.includes('reportAndFormatFirestoreError(err, currentOp, currentPath)')
+  );
 });
 
 test('Authorized admin email remains mehmoodfarooq789@gmail.com in src/lib/firebase.ts', () => {

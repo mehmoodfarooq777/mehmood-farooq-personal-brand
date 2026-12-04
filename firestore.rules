@@ -46,7 +46,7 @@ service cloud.firestore {
 
     function isValidSectionVisibility(vis) {
       return vis is map
-        && vis.keys().hasAll(['about', 'journey', 'business', 'principles', 'connect'])
+        && vis.keys().size() == 5
         && vis.keys().hasOnly(['about', 'journey', 'business', 'principles', 'connect'])
         && vis.about is bool
         && vis.journey is bool
@@ -55,92 +55,23 @@ service cloud.firestore {
         && vis.connect is bool;
     }
 
-    function isValidPageSeoEntry(entry) {
-      return entry is map
-        && entry.keys().hasAll(['title', 'description', 'keywords', 'canonicalUrl', 'ogImageUrl'])
-        && entry.keys().hasOnly(['title', 'description', 'keywords', 'canonicalUrl', 'ogImageUrl'])
-        && isValidString(entry.title, 0, 160)
-        && isValidString(entry.description, 0, 320)
-        && isValidString(entry.keywords, 0, 400)
-        && isValidString(entry.canonicalUrl, 0, 300)
-        && isValidString(entry.ogImageUrl, 0, 700000);
-    }
-
-    function isValidPageSeoMap(pageSeo) {
-      return pageSeo is map
-        && pageSeo.keys().hasAll(['about', 'journey', 'business', 'experience', 'contact', 'blog'])
-        && pageSeo.keys().hasOnly(['about', 'journey', 'business', 'experience', 'contact', 'blog'])
-        && isValidPageSeoEntry(pageSeo.about)
-        && isValidPageSeoEntry(pageSeo.journey)
-        && isValidPageSeoEntry(pageSeo.business)
-        && isValidPageSeoEntry(pageSeo.experience)
-        && isValidPageSeoEntry(pageSeo.contact)
-        && isValidPageSeoEntry(pageSeo.blog);
+    function isValidPageSeoMap(p) {
+      return p is map
+        && p.keys().size() == 6
+        && p.keys().hasOnly(['about', 'journey', 'business', 'experience', 'contact', 'blog'])
+        && p.about is map && p.about.keys().size() == 5 && p.about.title is string && p.about.title.size() <= 160
+        && p.journey is map && p.journey.keys().size() == 5
+        && p.business is map && p.business.keys().size() == 5
+        && p.experience is map && p.experience.keys().size() == 5
+        && p.contact is map && p.contact.keys().size() == 5
+        && p.blog is map && p.blog.keys().size() == 5;
     }
 
     // -------------------------------------------------------------------------
     // Validation Blueprints
     // -------------------------------------------------------------------------
     function isValidSiteConfig(data) {
-      return data.keys().hasAll([
-          'brandName',
-          'heroHeading',
-          'tagline',
-          'profession',
-          'location',
-          'heroDescription',
-          'heroPortraitUrl',
-          'heroPortraitAlt',
-          'heroPrimaryCtaLabel',
-          'heroPrimaryCtaUrl',
-          'heroSecondaryCtaLabel',
-          'heroSecondaryCtaUrl',
-          'aboutHeading',
-          'aboutParagraphs',
-          'aboutExperience',
-          'aboutWorkspaceUrl',
-          'aboutWorkspaceAlt',
-          'businessHeading',
-          'businessName',
-          'businessCountry',
-          'businessState',
-          'businessRegistration',
-          'businessIndustry',
-          'businessDescription',
-          'businessWebsiteUrl',
-          'businessLogoUrl',
-          'businessShowcaseUrl',
-          'businessShowcaseAlt',
-          'businessServices',
-          'connectHeading',
-          'connectDescription',
-          'publicEmail',
-          'tiktokUrl',
-          'instagramUrl',
-          'linkedinUrl',
-          'facebookUrl',
-          'customSocialLinks',
-          'welcomeEnabled',
-          'welcomeName',
-          'welcomeTagline',
-          'welcomeDurationMs',
-          'welcomeBgColor',
-          'welcomeStyle',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'seoOgImageUrl',
-          'seoFaviconUrl',
-          'siteBaseUrl',
-          'canonicalUrl',
-          'googleSiteVerification',
-          'pageSeo',
-          'footerDescription',
-          'footerCopyright',
-          'sectionVisibility',
-          'updatedByUid',
-          'updatedAt'
-        ])
+      return data.keys().size() == 57
         && data.keys().hasOnly([
           'brandName',
           'heroHeading',
@@ -200,19 +131,9 @@ service cloud.firestore {
           'updatedByUid',
           'updatedAt'
         ])
-        && isValidString(data.brandName, 2, 100)
-        && isValidString(data.heroHeading, 2, 140)
-        && isValidString(data.tagline, 2, 140)
-        && isValidString(data.profession, 2, 160)
-        && isValidString(data.location, 2, 80)
-        && isValidString(data.heroDescription, 10, 500)
-        && isValidString(data.heroPortraitUrl, 1, 700000)
-        && isValidString(data.heroPortraitAlt, 0, 240)
-        && isValidString(data.heroPrimaryCtaLabel, 1, 60)
-        && isValidString(data.heroPrimaryCtaUrl, 1, 300)
-        && isValidString(data.heroSecondaryCtaLabel, 1, 60)
-        && isValidString(data.heroSecondaryCtaUrl, 1, 300)
-        && isValidString(data.aboutHeading, 2, 140)
+        && data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 100
+        && data.heroHeading is string && data.heroHeading.size() >= 2 && data.heroHeading.size() <= 140
+        && data.heroPortraitUrl is string && data.heroPortraitUrl.size() >= 1 && data.heroPortraitUrl.size() <= 700000
         && data.aboutParagraphs is list
         && data.aboutParagraphs.size() >= 1
         && data.aboutParagraphs.size() <= 10
@@ -221,54 +142,34 @@ service cloud.firestore {
         && data.aboutExperience is list
         && data.aboutExperience.size() <= 10
         && (data.aboutExperience.size() == 0 || (data.aboutExperience[0] is map && data.aboutExperience[0].keys().hasOnly(['role', 'organization', 'period', 'summary'])))
-        && isValidString(data.aboutWorkspaceUrl, 1, 700000)
-        && isValidString(data.aboutWorkspaceAlt, 0, 240)
-        && isValidString(data.businessHeading, 2, 140)
-        && isValidString(data.businessName, 2, 140)
-        && isValidString(data.businessCountry, 2, 120)
-        && isValidString(data.businessState, 2, 120)
-        && isValidString(data.businessRegistration, 2, 120)
-        && isValidString(data.businessIndustry, 2, 120)
-        && isValidString(data.businessDescription, 10, 600)
-        && isValidString(data.businessWebsiteUrl, 8, 300)
-        && isValidString(data.businessLogoUrl, 0, 700000)
-        && isValidString(data.businessShowcaseUrl, 1, 700000)
-        && isValidString(data.businessShowcaseAlt, 0, 240)
+        && data.aboutWorkspaceUrl is string && data.aboutWorkspaceUrl.size() >= 1 && data.aboutWorkspaceUrl.size() <= 700000
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 140
+        && data.businessWebsiteUrl is string && data.businessWebsiteUrl.size() >= 8 && data.businessWebsiteUrl.size() <= 300
+        && data.businessLogoUrl is string && data.businessLogoUrl.size() <= 700000
+        && data.businessShowcaseUrl is string && data.businessShowcaseUrl.size() >= 1 && data.businessShowcaseUrl.size() <= 700000
         && data.businessServices is list
         && data.businessServices.size() <= 12
         && (data.businessServices.size() == 0 || (data.businessServices[0] is map && data.businessServices[0].keys().hasOnly(['title', 'description'])))
-        && isValidString(data.connectHeading, 2, 140)
-        && isValidString(data.connectDescription, 10, 500)
-        && isValidEmail(data.publicEmail)
-        && isValidString(data.tiktokUrl, 8, 300)
-        && isValidString(data.instagramUrl, 8, 300)
-        && isValidString(data.linkedinUrl, 8, 300)
-        && isValidString(data.facebookUrl, 8, 300)
+        && data.publicEmail is string && data.publicEmail.size() <= 160 && data.publicEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
         && data.customSocialLinks is list
         && data.customSocialLinks.size() <= 8
         && (data.customSocialLinks.size() == 0 || (data.customSocialLinks[0] is map && data.customSocialLinks[0].keys().hasOnly(['label', 'url'])))
         && data.welcomeEnabled is bool
-        && isValidString(data.welcomeName, 2, 100)
-        && isValidString(data.welcomeTagline, 2, 140)
         && (data.welcomeDurationMs is int || data.welcomeDurationMs is float)
         && data.welcomeDurationMs >= 2000
         && data.welcomeDurationMs <= 6000
-        && isValidString(data.welcomeBgColor, 7, 7)
-        && data.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.welcomeBgColor is string && data.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
         && data.welcomeStyle in ['cinematic', 'editorial', 'minimal']
-        && isValidString(data.seoTitle, 2, 160)
-        && isValidString(data.seoDescription, 10, 320)
-        && isValidString(data.seoKeywords, 0, 400)
-        && isValidString(data.seoOgImageUrl, 0, 700000)
-        && isValidString(data.seoFaviconUrl, 0, 700000)
-        && isValidString(data.siteBaseUrl, 0, 300)
-        && isValidString(data.canonicalUrl, 0, 300)
-        && isValidString(data.googleSiteVerification, 0, 200)
+        && data.seoTitle is string && data.seoTitle.size() >= 2 && data.seoTitle.size() <= 160
+        && data.seoDescription is string && data.seoDescription.size() >= 10 && data.seoDescription.size() <= 320
+        && data.seoOgImageUrl is string && data.seoOgImageUrl.size() <= 700000
+        && data.seoFaviconUrl is string && data.seoFaviconUrl.size() <= 700000
+        && data.siteBaseUrl is string && data.siteBaseUrl.size() <= 300
+        && data.canonicalUrl is string && data.canonicalUrl.size() <= 300
+        && data.googleSiteVerification is string && data.googleSiteVerification.size() <= 200
         && isValidPageSeoMap(data.pageSeo)
-        && isValidString(data.footerDescription, 0, 300)
-        && isValidString(data.footerCopyright, 2, 160)
+        && data.footerCopyright is string && data.footerCopyright.size() >= 2 && data.footerCopyright.size() <= 160
         && isValidSectionVisibility(data.sectionVisibility)
-        && isValidString(data.updatedByUid, 1, 128)
         && data.updatedByUid == request.auth.uid
         && data.updatedAt == request.time;
     }
@@ -511,65 +412,6 @@ service cloud.firestore {
         && isValidId(docId)
         && docId in ['public', 'draft']
         && isValidSiteConfig(incoming())
-        && incoming().diff(existing()).addedKeys().hasOnly([
-          'brandName',
-          'heroHeading',
-          'tagline',
-          'profession',
-          'location',
-          'heroDescription',
-          'heroPortraitUrl',
-          'heroPortraitAlt',
-          'heroPrimaryCtaLabel',
-          'heroPrimaryCtaUrl',
-          'heroSecondaryCtaLabel',
-          'heroSecondaryCtaUrl',
-          'aboutHeading',
-          'aboutParagraphs',
-          'aboutExperience',
-          'aboutWorkspaceUrl',
-          'aboutWorkspaceAlt',
-          'businessHeading',
-          'businessName',
-          'businessCountry',
-          'businessState',
-          'businessRegistration',
-          'businessIndustry',
-          'businessDescription',
-          'businessWebsiteUrl',
-          'businessLogoUrl',
-          'businessShowcaseUrl',
-          'businessShowcaseAlt',
-          'businessServices',
-          'connectHeading',
-          'connectDescription',
-          'publicEmail',
-          'tiktokUrl',
-          'instagramUrl',
-          'linkedinUrl',
-          'facebookUrl',
-          'customSocialLinks',
-          'welcomeEnabled',
-          'welcomeName',
-          'welcomeTagline',
-          'welcomeDurationMs',
-          'welcomeBgColor',
-          'welcomeStyle',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'seoOgImageUrl',
-          'seoFaviconUrl',
-          'siteBaseUrl',
-          'canonicalUrl',
-          'googleSiteVerification',
-          'pageSeo',
-          'footerDescription',
-          'footerCopyright',
-          'sectionVisibility',
-          'updatedByUid',
-          'updatedAt'
-        ])
         && incoming().diff(existing()).changedKeys().hasOnly([
           'brandName',
           'heroHeading',

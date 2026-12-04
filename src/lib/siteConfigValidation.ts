@@ -198,9 +198,11 @@ export function buildValidatedPlainSnapshot(
       source.welcomeTagline || 'BUILDING BEYOND BORDERS.',
       140
     ),
-    welcomeDurationMs: Math.min(
-      6000,
-      Math.max(2000, Number(source.welcomeDurationMs) || 3600)
+    welcomeDurationMs: Math.round(
+      Math.min(
+        6000,
+        Math.max(2000, Number(source.welcomeDurationMs) || 3600)
+      )
     ),
     welcomeBgColor: HEX_COLOR_REGEX.test(source.welcomeBgColor.trim())
       ? source.welcomeBgColor.trim()
@@ -308,5 +310,153 @@ export function validateContentBeforeSave(
       approxBytes / 1024
     )} KB). Upload large photographs through Firebase Storage instead of embedded data URLs.`;
   }
+  return null;
+}
+
+const EXPECTED_SITE_CONFIG_PAYLOAD_KEYS = new Set<string>([
+  ...SITE_CONFIG_ALLOWED_KEYS,
+  'updatedByUid',
+  'updatedAt',
+]);
+
+export function findSiteConfigRuleViolation(
+  payload: Record<string, unknown>,
+  expectedUid: string
+): string | null {
+  const keys = Object.keys(payload);
+  for (const requiredKey of EXPECTED_SITE_CONFIG_PAYLOAD_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(payload, requiredKey)) {
+      return `Missing required siteConfig key: ${requiredKey}`;
+    }
+  }
+  for (const actualKey of keys) {
+    if (!EXPECTED_SITE_CONFIG_PAYLOAD_KEYS.has(actualKey)) {
+      return `Unexpected shadow key in siteConfig payload: ${actualKey}`;
+    }
+  }
+  if (keys.length !== 57) {
+    return `siteConfig payload key count mismatch: expected 57, got ${keys.length}`;
+  }
+  if (payload.updatedByUid !== expectedUid || !expectedUid) {
+    return `updatedByUid mismatch: expected ${expectedUid || 'non-empty UID'}, got ${String(payload.updatedByUid)}`;
+  }
+
+  const checkStr = (key: string, min: number, max: number): string | null => {
+    const val = payload[key];
+    if (typeof val !== 'string') {
+      return `${key} must be a string`;
+    }
+    if (val.length < min || val.length > max) {
+      return `${key} length (${val.length}) must be between ${min} and ${max}`;
+    }
+    return null;
+  };
+
+  const stringChecks: Array<[string, number, number]> = [
+    ['brandName', 2, 100],
+    ['heroHeading', 2, 140],
+    ['heroPortraitUrl', 1, 700000],
+    ['aboutWorkspaceUrl', 1, 700000],
+    ['businessName', 2, 140],
+    ['businessWebsiteUrl', 8, 300],
+    ['businessLogoUrl', 0, 700000],
+    ['businessShowcaseUrl', 1, 700000],
+    ['publicEmail', 5, 160],
+    ['welcomeBgColor', 7, 7],
+    ['seoTitle', 2, 160],
+    ['seoDescription', 10, 320],
+    ['seoOgImageUrl', 0, 700000],
+    ['seoFaviconUrl', 0, 700000],
+    ['siteBaseUrl', 0, 300],
+    ['canonicalUrl', 0, 300],
+    ['googleSiteVerification', 0, 200],
+    ['footerCopyright', 2, 160],
+  ];
+
+  for (const [key, min, max] of stringChecks) {
+    const err = checkStr(key, min, max);
+    if (err) return err;
+  }
+
+  if (!EMAIL_REGEX.test(String(payload.publicEmail))) {
+    return 'publicEmail failed email format validation';
+  }
+  if (!HEX_COLOR_REGEX.test(String(payload.welcomeBgColor))) {
+    return 'welcomeBgColor must be a 6-digit hex color';
+  }
+  if (typeof payload.welcomeEnabled !== 'boolean') {
+    return 'welcomeEnabled must be boolean';
+  }
+  if (
+    typeof payload.welcomeDurationMs !== 'number' ||
+    !Number.isFinite(payload.welcomeDurationMs) ||
+    payload.welcomeDurationMs < 2000 ||
+    payload.welcomeDurationMs > 6000
+  ) {
+    return 'welcomeDurationMs must be a number between 2000 and 6000';
+  }
+  if (!['cinematic', 'editorial', 'minimal'].includes(String(payload.welcomeStyle))) {
+    return 'welcomeStyle must be cinematic, editorial, or minimal';
+  }
+
+  if (!Array.isArray(payload.aboutParagraphs) || payload.aboutParagraphs.length < 1 || payload.aboutParagraphs.length > 10) {
+    return 'aboutParagraphs must have 1 to 10 items';
+  }
+  if (typeof payload.aboutParagraphs[0] !== 'string' || payload.aboutParagraphs[0].length > 1200) {
+    return 'aboutParagraphs[0] must be a string <= 1200 chars';
+  }
+
+  if (!Array.isArray(payload.aboutExperience) || payload.aboutExperience.length > 10) {
+    return 'aboutExperience must have at most 10 items';
+  }
+  if (payload.aboutExperience.length > 0) {
+    const firstExp = payload.aboutExperience[0] as Record<string, unknown>;
+    const allowedExp = new Set(['role', 'organization', 'period', 'summary']);
+    if (!firstExp || typeof firstExp !== 'object' || Object.keys(firstExp).some((k) => !allowedExp.has(k))) {
+      return 'aboutExperience[0] contains disallowed keys';
+    }
+  }
+
+  if (!Array.isArray(payload.businessServices) || payload.businessServices.length > 12) {
+    return 'businessServices must have at most 12 items';
+  }
+  if (payload.businessServices.length > 0) {
+    const firstSvc = payload.businessServices[0] as Record<string, unknown>;
+    const allowedSvc = new Set(['title', 'description']);
+    if (!firstSvc || typeof firstSvc !== 'object' || Object.keys(firstSvc).some((k) => !allowedSvc.has(k))) {
+      return 'businessServices[0] contains disallowed keys';
+    }
+  }
+
+  if (!Array.isArray(payload.customSocialLinks) || payload.customSocialLinks.length > 8) {
+    return 'customSocialLinks must have at most 8 items';
+  }
+  if (payload.customSocialLinks.length > 0) {
+    const firstSocial = payload.customSocialLinks[0] as Record<string, unknown>;
+    const allowedSocial = new Set(['label', 'url']);
+    if (!firstSocial || typeof firstSocial !== 'object' || Object.keys(firstSocial).some((k) => !allowedSocial.has(k))) {
+      return 'customSocialLinks[0] contains disallowed keys';
+    }
+  }
+
+  const vis = payload.sectionVisibility as Record<string, unknown> | undefined;
+  const visKeys = ['about', 'journey', 'business', 'principles', 'connect'];
+  if (!vis || typeof vis !== 'object' || Object.keys(vis).length !== 5 || !visKeys.every((k) => typeof vis[k] === 'boolean')) {
+    return 'sectionVisibility must contain exactly 5 boolean keys';
+  }
+
+  const pageSeo = payload.pageSeo as Record<string, Record<string, unknown>> | undefined;
+  const pageKeys = ['about', 'journey', 'business', 'experience', 'contact', 'blog'];
+  const entryKeys = ['title', 'description', 'keywords', 'canonicalUrl', 'ogImageUrl'];
+  if (!pageSeo || typeof pageSeo !== 'object' || Object.keys(pageSeo).length !== 6) {
+    return 'pageSeo must contain exactly 6 page entries';
+  }
+  for (const pk of pageKeys) {
+    const entry = pageSeo[pk];
+    if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 5 || !entryKeys.every((ek) => typeof entry[ek] === 'string')) {
+      return `pageSeo.${pk} must contain exactly 5 string fields`;
+    }
+  }
+
   return null;
 }

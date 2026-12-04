@@ -49,6 +49,74 @@ export enum OperationType {
   WRITE = 'write',
 }
 
+export interface AdminAuthDiagnostic {
+  operation: string;
+  uid: string;
+  email: string;
+  emailVerifiedUser: boolean;
+  tokenEmailClaim: string;
+  tokenEmailVerifiedClaim: boolean;
+  signInProvider: string;
+  authTime: string;
+  tokenRefreshed: boolean;
+  projectId: string;
+  databaseId: string;
+}
+
+let lastAdminAuthDiagnostic: AdminAuthDiagnostic | null = null;
+
+export async function ensureVerifiedAdminSession(
+  operation: string
+): Promise<AdminAuthDiagnostic> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('No active Firebase Authentication session. Please sign in again.');
+  }
+
+  await currentUser.reload();
+  const tokenResult = await currentUser.getIdTokenResult(true);
+
+  const tokenEmailClaim =
+    typeof tokenResult.claims.email === 'string'
+      ? tokenResult.claims.email.trim()
+      : '';
+  const tokenEmailVerifiedClaim = tokenResult.claims.email_verified === true;
+
+  const diagnostic: AdminAuthDiagnostic = {
+    operation,
+    uid: currentUser.uid,
+    email: currentUser.email || '',
+    emailVerifiedUser: Boolean(currentUser.emailVerified),
+    tokenEmailClaim,
+    tokenEmailVerifiedClaim,
+    signInProvider: tokenResult.signInProvider || 'unknown',
+    authTime: tokenResult.authTime || '',
+    tokenRefreshed: true,
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: FIRESTORE_DATABASE_ID,
+  };
+
+  lastAdminAuthDiagnostic = diagnostic;
+  console.info('Firebase Admin Auth Check:', JSON.stringify(diagnostic));
+
+  if (
+    !tokenEmailClaim ||
+    tokenEmailClaim.toLowerCase() !== AUTHORIZED_ADMIN_EMAIL
+  ) {
+    throw new Error(
+      `Unauthorized Firebase ID token email (${tokenEmailClaim || 'none'}). Sign in as ${AUTHORIZED_ADMIN_EMAIL}.`
+    );
+  }
+
+  if (!tokenEmailVerifiedClaim) {
+    throw new Error(
+      `Your Firebase ID token reports email_verified=false for ${tokenEmailClaim} (UID: ${currentUser.uid}). Verify your email and click "I Verified — Continue to Dashboard" or sign out and back in.`
+    );
+  }
+
+  return diagnostic;
+}
+
 export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
@@ -57,6 +125,11 @@ export interface FirestoreErrorInfo {
     userId?: string | null;
     email?: string | null;
     emailVerified?: boolean | null;
+    tokenEmailClaim?: string | null;
+    tokenEmailVerifiedClaim?: boolean | null;
+    tokenRefreshed?: boolean | null;
+    projectId?: string;
+    databaseId?: string;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
     providerInfo?: {
@@ -77,6 +150,12 @@ export function handleFirestoreError(
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
+      tokenEmailClaim: lastAdminAuthDiagnostic?.tokenEmailClaim ?? null,
+      tokenEmailVerifiedClaim:
+        lastAdminAuthDiagnostic?.tokenEmailVerifiedClaim ?? null,
+      tokenRefreshed: lastAdminAuthDiagnostic?.tokenRefreshed ?? null,
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIRESTORE_DATABASE_ID,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
       providerInfo:
@@ -98,14 +177,26 @@ export function extractReadableFirebaseError(error: unknown): string {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code: unknown }).code)
       : '';
+  let parsedOp = '';
+  let parsedAuthSummary = '';
 
   if (rawMessage.startsWith('{')) {
     try {
-      const parsed = JSON.parse(rawMessage) as { error?: string; path?: string };
+      const parsed = JSON.parse(rawMessage) as Partial<FirestoreErrorInfo>;
       if (parsed.error) {
+        parsedOp = parsed.operationType ? `${parsed.operationType} ` : '';
         rawMessage = parsed.path
-          ? `${parsed.error} (path: ${parsed.path})`
+          ? `${parsed.error} (op: ${parsedOp.trim() || 'write'}, path: ${parsed.path})`
           : parsed.error;
+      }
+      if (parsed.authInfo?.userId || parsed.authInfo?.email) {
+        parsedAuthSummary = ` [uid=${parsed.authInfo.userId || 'none'}, email=${
+          parsed.authInfo.email || 'none'
+        }, emailVerified=${String(parsed.authInfo.emailVerified)}, tokenEmailVerified=${String(
+          parsed.authInfo.tokenEmailVerifiedClaim
+        )}, db=${parsed.authInfo.projectId || FIREBASE_PROJECT_ID}/${
+          parsed.authInfo.databaseId || FIRESTORE_DATABASE_ID
+        }]`;
       }
     } catch {
       // Keep original rawMessage
@@ -118,7 +209,7 @@ export function extractReadableFirebaseError(error: unknown): string {
     if (auth.currentUser && !auth.currentUser.emailVerified) {
       return 'Permission denied: Your administrator email is not verified yet. Please verify your email in Firebase Authentication.';
     }
-    return `Permission denied by Firestore rules. Verify you are signed in as verified ${AUTHORIZED_ADMIN_EMAIL} and all required fields meet length/URL constraints. (${rawMessage})`;
+    return `Permission denied by Firestore rules. Verify you are signed in as verified ${AUTHORIZED_ADMIN_EMAIL} and deployed rules match firestore.rules. (${rawMessage}${parsedAuthSummary})`;
   }
 
   if (lower.includes('exceeds maximum size') || lower.includes('1048576')) {

@@ -15,6 +15,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   serverTimestamp,
@@ -71,6 +72,7 @@ import {
 } from '../data/siteConfig';
 import {
   buildValidatedPlainSnapshot,
+  findSiteConfigRuleViolation,
   validateContentBeforeSave,
 } from '../lib/siteConfigValidation';
 import { applyDynamicSeoMetadata } from '../hooks/useSiteContent';
@@ -79,6 +81,7 @@ import {
   AUTHORIZED_ADMIN_EMAIL,
   configureAuthPersistence,
   db,
+  ensureVerifiedAdminSession,
   extractReadableFirebaseError,
   FIREBASE_PROJECT_ID,
   FIREBASE_STORAGE_BUCKET,
@@ -634,11 +637,15 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       setRememberMeActive(rememberMe);
       lastActivityRef.current = Date.now();
 
+      await credential.user.reload();
+      await credential.user.getIdToken(true);
+
       if (!credential.user.emailVerified) {
         setNeedsVerification(true);
         return;
       }
 
+      await ensureVerifiedAdminSession('signIn');
       onNavigate('/admin/dashboard');
     } catch (err) {
       const code =
@@ -795,13 +802,28 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     }
 
     setSaving(true);
+    let opType = OperationType.WRITE;
     try {
-      await user.getIdToken();
-      await setDoc(doc(db, 'siteConfig', 'draft'), {
+      const authDiag = await ensureVerifiedAdminSession('saveDraft(siteConfig/draft)');
+      const draftRef = doc(db, 'siteConfig', 'draft');
+      const existingDraft = await getDocFromServer(draftRef).catch(() => null);
+      opType = existingDraft?.exists() ? OperationType.UPDATE : OperationType.CREATE;
+
+      const payload = {
         ...snapshot,
-        updatedByUid: user.uid,
+        updatedByUid: authDiag.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      const ruleViolation = findSiteConfigRuleViolation(
+        payload as unknown as Record<string, unknown>,
+        authDiag.uid
+      );
+      if (ruleViolation) {
+        setErrorMessage(`Draft blocked by client rule preflight: ${ruleViolation}`);
+        return;
+      }
+
+      await setDoc(draftRef, payload);
       setDraftContent(snapshot);
       setLastDraftSavedAt(new Date().toLocaleString());
       showNotice(
@@ -809,7 +831,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       );
     } catch (err) {
       setErrorMessage(
-        reportAndFormatFirestoreError(err, OperationType.WRITE, 'siteConfig/draft')
+        reportAndFormatFirestoreError(err, opType, 'siteConfig/draft')
       );
     } finally {
       setSaving(false);
@@ -848,13 +870,41 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
     setSaving(true);
     const versionId = `ver_${Date.now()}`;
+    let currentOp = OperationType.WRITE;
+    let currentPath = 'siteConfig/public';
+
     try {
-      await user.getIdToken();
+      const authDiag = await ensureVerifiedAdminSession(
+        'publishChanges(siteConfig/public)'
+      );
+      const draftRef = doc(db, 'siteConfig', 'draft');
+      const publicRef = doc(db, 'siteConfig', 'public');
+
+      const [draftBeforeSnap, publicBeforeSnap] = await Promise.all([
+        getDocFromServer(draftRef).catch(() => null),
+        getDocFromServer(publicRef).catch(() => null),
+      ]);
+
+      const draftOp = draftBeforeSnap?.exists()
+        ? OperationType.UPDATE
+        : OperationType.CREATE;
+      const publicOp = publicBeforeSnap?.exists()
+        ? OperationType.UPDATE
+        : OperationType.CREATE;
+
       const payload = {
         ...snapshot,
-        updatedByUid: user.uid,
+        updatedByUid: authDiag.uid,
         updatedAt: serverTimestamp(),
       };
+      const ruleViolation = findSiteConfigRuleViolation(
+        payload as unknown as Record<string, unknown>,
+        authDiag.uid
+      );
+      if (ruleViolation) {
+        setErrorMessage(`Publish blocked by client rule preflight: ${ruleViolation}`);
+        return;
+      }
       const versionLabel = `Published ${new Date().toLocaleString(undefined, {
         month: 'short',
         day: 'numeric',
@@ -862,25 +912,40 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         minute: '2-digit',
       })}`;
 
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'siteConfig', 'draft'), payload);
-      batch.set(doc(db, 'siteConfig', 'public'), payload);
-      batch.set(doc(db, 'siteVersions', versionId), {
+      // 1. Write siteConfig/draft with exact CREATE/UPDATE attribution
+      currentOp = draftOp;
+      currentPath = 'siteConfig/draft';
+      await setDoc(draftRef, payload);
+
+      // 2. Write siteConfig/public with exact CREATE/UPDATE attribution
+      currentOp = publicOp;
+      currentPath = 'siteConfig/public';
+      await setDoc(publicRef, payload);
+      setHasPublishedDoc(true);
+
+      // 3. Archive version snapshot
+      currentOp = OperationType.CREATE;
+      currentPath = `siteVersions/${versionId}`;
+      await setDoc(doc(db, 'siteVersions', versionId), {
         label: versionLabel,
         snapshot,
-        createdByUid: user.uid,
+        createdByUid: authDiag.uid,
         createdAt: serverTimestamp(),
       });
 
+      // 4. Sync Journey Stages if edited or not yet seeded
       let nextStages = stages;
       if (hasStagesChanges || !stagesSeededInDb) {
+        currentOp = OperationType.WRITE;
+        currentPath = 'journeyStages';
         nextStages = stages.map((stage, i) => ({
           ...stage,
           id: stage.id || `stage-${i + 1}`,
         }));
+        const stagesBatch = writeBatch(db);
         for (const stage of nextStages) {
           const safeOrder = Math.min(1000, Math.max(0, Number(stage.order) || 1));
-          batch.set(doc(db, 'journeyStages', stage.id!), {
+          stagesBatch.set(doc(db, 'journeyStages', stage.id!), {
             step: clampString(stage.step, 10) || '01',
             order: safeOrder,
             dateLabel: clampString(stage.dateLabel || '', 60),
@@ -888,33 +953,37 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
             description: clampString(stage.description, 500),
             imageUrl: clampString(stage.imageUrl || '', 700000),
             isPublished: Boolean(stage.isPublished ?? true),
-            updatedByUid: user.uid,
+            updatedByUid: authDiag.uid,
             updatedAt: serverTimestamp(),
           });
         }
+        await stagesBatch.commit();
       }
 
+      // 5. Sync Executive Principles if edited or not yet seeded
       let nextPrinciples = principles;
       if (hasPrinciplesChanges || !principlesSeededInDb) {
+        currentOp = OperationType.WRITE;
+        currentPath = 'principles';
         nextPrinciples = principles.map((item, i) => ({
           ...item,
           id: item.id || `principle-${i + 1}`,
         }));
+        const principlesBatch = writeBatch(db);
         for (const item of nextPrinciples) {
           const safeOrder = Math.min(1000, Math.max(0, Number(item.order) || 1));
-          batch.set(doc(db, 'principles', item.id!), {
+          principlesBatch.set(doc(db, 'principles', item.id!), {
             number: clampString(item.number, 10) || '01',
             order: safeOrder,
             title: clampString(item.title, 100),
             summary: clampString(item.summary, 400),
             isPublished: Boolean(item.isPublished ?? true),
-            updatedByUid: user.uid,
+            updatedByUid: authDiag.uid,
             updatedAt: serverTimestamp(),
           });
         }
+        await principlesBatch.commit();
       }
-
-      await batch.commit();
 
       applyDynamicSeoMetadata(
         snapshot,
@@ -938,7 +1007,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           id: versionId,
           label: versionLabel,
           snapshot,
-          createdByUid: user.uid,
+          createdByUid: authDiag.uid,
           createdAt: { toDate: () => new Date() },
         },
         ...prev,
@@ -946,7 +1015,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       showNotice('Website changes published live and snapshot archived.');
     } catch (err) {
       setErrorMessage(
-        reportAndFormatFirestoreError(err, OperationType.WRITE, 'siteConfig/public')
+        reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
     } finally {
       setSaving(false);
@@ -957,8 +1026,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     if (!user || !isAuthorized) return;
     setSaving(true);
     setErrorMessage('');
+    let currentPath = 'siteConfig/public';
+    let currentOp = OperationType.GET;
     try {
-      const publicSnap = await getDoc(doc(db, 'siteConfig', 'public'));
+      const authDiag = await ensureVerifiedAdminSession(
+        'discardDraftLoadLive(siteConfig/draft)'
+      );
+      const publicSnap = await getDocFromServer(doc(db, 'siteConfig', 'public'));
       if (!publicSnap.exists()) {
         setErrorMessage('No published website configuration exists yet.');
         return;
@@ -966,19 +1040,31 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       const liveSnapshot = buildValidatedPlainSnapshot(
         normalizeSiteConfig(publicSnap.data() as Record<string, unknown>)
       );
-      await user.getIdToken();
-      await setDoc(doc(db, 'siteConfig', 'draft'), {
+      const draftRef = doc(db, 'siteConfig', 'draft');
+      const draftSnap = await getDocFromServer(draftRef).catch(() => null);
+      currentOp = draftSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE;
+      currentPath = 'siteConfig/draft';
+      const discardPayload = {
         ...liveSnapshot,
-        updatedByUid: user.uid,
+        updatedByUid: authDiag.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      const ruleViolation = findSiteConfigRuleViolation(
+        discardPayload as unknown as Record<string, unknown>,
+        authDiag.uid
+      );
+      if (ruleViolation) {
+        setErrorMessage(`Restore blocked by client rule preflight: ${ruleViolation}`);
+        return;
+      }
+      await setDoc(draftRef, discardPayload);
       setDraftContent(liveSnapshot);
       setHasUnpublishedChanges(false);
       setLastDraftSavedAt(new Date().toLocaleString());
       showNotice('Discarded unpublished draft changes and reloaded live published content.');
     } catch (err) {
       setErrorMessage(
-        reportAndFormatFirestoreError(err, OperationType.WRITE, 'siteConfig/draft')
+        reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
     } finally {
       setSaving(false);
@@ -989,8 +1075,10 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     if (!user || !isAuthorized) return;
     setSaving(true);
     setErrorMessage('');
+    let currentOp = OperationType.WRITE;
+    let currentPath = 'mediaItems';
     try {
-      const batch = writeBatch(db);
+      const authDiag = await ensureVerifiedAdminSession('initializeMissingAssets');
       let addedCount = 0;
 
       const bundledMedia: Array<{
@@ -1024,10 +1112,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       ];
 
       const existingIds = new Set(mediaItems.map((m) => m.id));
+      const mediaBatch = writeBatch(db);
+      let pendingMediaWrites = 0;
       for (const item of bundledMedia) {
         if (!existingIds.has(item.id)) {
           addedCount++;
-          batch.set(doc(db, 'mediaItems', item.id), {
+          pendingMediaWrites++;
+          mediaBatch.set(doc(db, 'mediaItems', item.id), {
             title: item.title,
             description: item.description,
             category: item.category,
@@ -1036,11 +1127,17 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
             width: 1200,
             height: 900,
             sizeBytes: item.url.length,
-            uploadedByUid: user.uid,
+            uploadedByUid: authDiag.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         }
+      }
+
+      if (pendingMediaWrites > 0) {
+        currentOp = OperationType.CREATE;
+        currentPath = 'mediaItems';
+        await mediaBatch.commit();
       }
 
       if (!hasPublishedDoc) {
@@ -1052,15 +1149,34 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         }
         const payload = {
           ...snapshot,
-          updatedByUid: user.uid,
+          updatedByUid: authDiag.uid,
           updatedAt: serverTimestamp(),
         };
-        batch.set(doc(db, 'siteConfig', 'draft'), payload);
-        batch.set(doc(db, 'siteConfig', 'public'), payload);
+        const ruleViolation = findSiteConfigRuleViolation(
+          payload as unknown as Record<string, unknown>,
+          authDiag.uid
+        );
+        if (ruleViolation) {
+          setErrorMessage(`Sync blocked by client rule preflight: ${ruleViolation}`);
+          return;
+        }
+
+        const draftRef = doc(db, 'siteConfig', 'draft');
+        const publicRef = doc(db, 'siteConfig', 'public');
+        const [draftSnap, publicSnap] = await Promise.all([
+          getDocFromServer(draftRef).catch(() => null),
+          getDocFromServer(publicRef).catch(() => null),
+        ]);
+
+        currentOp = draftSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE;
+        currentPath = 'siteConfig/draft';
+        await setDoc(draftRef, payload);
+
+        currentOp = publicSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE;
+        currentPath = 'siteConfig/public';
+        await setDoc(publicRef, payload);
         addedCount++;
       }
-
-      await batch.commit();
 
       if (addedCount > 0) {
         const mediaSnap = await getDocs(collection(db, 'mediaItems'));
@@ -1079,7 +1195,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       }
     } catch (err) {
       setErrorMessage(
-        reportAndFormatFirestoreError(err, OperationType.WRITE, 'mediaItems')
+        reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
     } finally {
       setSaving(false);
@@ -1103,6 +1219,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession(`uploadMedia(mediaItems/${id})`);
       await setDoc(doc(db, 'mediaItems', id), {
         title: clampString(input.title, 120) || 'Photograph',
         description: clampString(input.description, 400),
@@ -1113,7 +1230,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         width: Math.max(0, Math.round(input.width)),
         height: Math.max(0, Math.round(input.height)),
         sizeBytes: Math.max(0, Math.round(input.sizeBytes)),
-        uploadedByUid: user.uid,
+        uploadedByUid: authDiag.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1154,6 +1271,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`updateMedia(mediaItems/${item.id})`);
       const patch: Record<string, unknown> = {
         updatedAt: serverTimestamp(),
       };
@@ -1247,6 +1365,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deleteMedia(mediaItems/${id})`);
       await deleteDoc(doc(db, 'mediaItems', id));
       if (target?.storagePath) {
         await deleteStorageAsset(target.storagePath);
@@ -1284,6 +1403,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession(`saveStage(journeyStages/${id})`);
       if (!stagesSeededInDb) {
         const batch = writeBatch(db);
         const seeded = stages.map((s, i) =>
@@ -1298,7 +1418,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
             description: clampString(s.description, 500),
             imageUrl: clampString(s.imageUrl || '', 700000),
             isPublished: Boolean(s.isPublished ?? true),
-            updatedByUid: user.uid,
+            updatedByUid: authDiag.uid,
             updatedAt: serverTimestamp(),
           });
         }
@@ -1314,7 +1434,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           description: clampString(stage.description, 500),
           imageUrl: clampString(stage.imageUrl || '', 700000),
           isPublished: Boolean(stage.isPublished ?? true),
-          updatedByUid: user.uid,
+          updatedByUid: authDiag.uid,
           updatedAt: serverTimestamp(),
         });
         setStages((prev) =>
@@ -1354,6 +1474,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession('moveStage(journeyStages)');
       const batch = writeBatch(db);
       for (const s of normalized) {
         batch.set(doc(db, 'journeyStages', s.id!), {
@@ -1364,7 +1485,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           description: clampString(s.description, 500),
           imageUrl: clampString(s.imageUrl || '', 700000),
           isPublished: Boolean(s.isPublished ?? true),
-          updatedByUid: user.uid,
+          updatedByUid: authDiag.uid,
           updatedAt: serverTimestamp(),
         });
       }
@@ -1395,6 +1516,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     const orderNum = Math.min(1000, Math.max(0, Number(newStage.order) || stages.length + 1));
     setSaving(true);
     try {
+      const authDiag = await ensureVerifiedAdminSession(`addStage(journeyStages/${id})`);
       await setDoc(doc(db, 'journeyStages', id), {
         step: clampString(newStage.step || String(orderNum).padStart(2, '0'), 10),
         order: orderNum,
@@ -1403,7 +1525,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         description: clampString(newStage.description, 500),
         imageUrl: clampString(newStage.imageUrl, 700000),
         isPublished: newStage.isPublished,
-        updatedByUid: user.uid,
+        updatedByUid: authDiag.uid,
         updatedAt: serverTimestamp(),
       });
       setStages((prev) =>
@@ -1449,6 +1571,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deleteStage(journeyStages/${stageId})`);
       await deleteDoc(doc(db, 'journeyStages', stageId));
       setStages((prev) => prev.filter((s) => s.id !== stageId));
       showNotice('Removed timeline entry.');
@@ -1477,6 +1600,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession(`savePrinciple(principles/${id})`);
       if (!principlesSeededInDb) {
         const batch = writeBatch(db);
         const seeded = principles.map((p, i) =>
@@ -1489,7 +1613,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
             title: clampString(p.title, 100),
             summary: clampString(p.summary, 400),
             isPublished: Boolean(p.isPublished ?? true),
-            updatedByUid: user.uid,
+            updatedByUid: authDiag.uid,
             updatedAt: serverTimestamp(),
           });
         }
@@ -1503,7 +1627,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           title: clampString(item.title, 100),
           summary: clampString(item.summary, 400),
           isPublished: Boolean(item.isPublished ?? true),
-          updatedByUid: user.uid,
+          updatedByUid: authDiag.uid,
           updatedAt: serverTimestamp(),
         });
         setPrinciples((prev) =>
@@ -1539,6 +1663,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession(`addPrinciple(principles/${id})`);
       await setDoc(doc(db, 'principles', id), {
         number:
           clampString(newPrinciple.number, 10) ||
@@ -1547,7 +1672,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         title: clampString(newPrinciple.title, 100),
         summary: clampString(newPrinciple.summary, 400),
         isPublished: newPrinciple.isPublished,
-        updatedByUid: user.uid,
+        updatedByUid: authDiag.uid,
         updatedAt: serverTimestamp(),
       });
       setPrinciples((prev) =>
@@ -1589,6 +1714,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deletePrinciple(principles/${principleId})`);
       await deleteDoc(doc(db, 'principles', principleId));
       setPrinciples((prev) => prev.filter((p) => p.id !== principleId));
       showNotice('Removed principle.');
@@ -1642,11 +1768,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     };
 
     try {
+      const authDiag = await ensureVerifiedAdminSession(`saveBlogPost(blogPosts/${id})`);
+      const postPayload = { ...payload, updatedByUid: authDiag.uid };
       if (isExisting) {
-        await updateDoc(doc(db, 'blogPosts', id), payload);
+        await updateDoc(doc(db, 'blogPosts', id), postPayload);
       } else {
         await setDoc(doc(db, 'blogPosts', id), {
-          ...payload,
+          ...postPayload,
           createdAt: serverTimestamp(),
         });
       }
@@ -1677,6 +1805,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deleteBlogPost(blogPosts/${postId})`);
       await deleteDoc(doc(db, 'blogPosts', postId));
       setBlogPosts((prev) => prev.filter((p) => p.id !== postId));
       showNotice('Deleted article.');
@@ -1698,6 +1827,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      const authDiag = await ensureVerifiedAdminSession('seedDefaultBlogs(blogPosts)');
       const existingIds = new Set(blogPosts.map((p) => p.id));
       const missing = DEFAULT_BLOG_POSTS.filter((p) => !existingIds.has(p.id));
       if (missing.length === 0) {
@@ -1722,7 +1852,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           readTimeMinutes: post.readTimeMinutes,
           publishedDate: post.publishedDate,
           isPublished: post.isPublished,
-          updatedByUid: user.uid,
+          updatedByUid: authDiag.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1759,6 +1889,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`updateInquiry(inquiries/${inquiry.id})`);
       await updateDoc(doc(db, 'inquiries', inquiry.id), {
         status: nextStatus,
         adminNotes: clampString(nextNotes, 1000),
@@ -1783,6 +1914,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deleteInquiry(inquiries/${inquiryId})`);
       await deleteDoc(doc(db, 'inquiries', inquiryId));
       showNotice('Inquiry deleted.');
     } catch (err) {
@@ -1814,6 +1946,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     setSaving(true);
     setErrorMessage('');
     try {
+      await ensureVerifiedAdminSession(`deleteVersion(siteVersions/${versionId})`);
       await deleteDoc(doc(db, 'siteVersions', versionId));
       setVersions((prev) => prev.filter((v) => v.id !== versionId));
       showNotice('Deleted version snapshot.');
