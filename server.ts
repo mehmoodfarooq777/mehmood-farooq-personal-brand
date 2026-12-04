@@ -17,6 +17,7 @@ import {
   resolveRouteSeo,
   type ResolvedSeoMeta,
 } from './src/lib/seo.ts';
+import { handleAdminStatusRequest } from './src/worker.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -353,6 +354,37 @@ async function startServer() {
       .type('application/xml; charset=utf-8')
       .set('Cache-Control', 'public, max-age=900')
       .send(buildSitemapXml(origin, content, blogPosts));
+  });
+
+  // Firebase ID-token verification endpoint (matches src/worker.ts)
+  app.all('/api/auth/admin-status', async (req: Request, res: Response) => {
+    const origin = getRequestOrigin(req);
+    const headers = new Headers();
+    for (const [key, val] of Object.entries(req.headers)) {
+      if (typeof val === 'string') {
+        headers.set(key, val);
+      } else if (Array.isArray(val)) {
+        headers.set(key, val.join(', '));
+      }
+    }
+    const webRequest = new Request(`${origin}${req.originalUrl}`, {
+      method: req.method,
+      headers,
+    });
+    const workerRes = await handleAdminStatusRequest(webRequest);
+    res.status(workerRes.status);
+    workerRes.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
+    const bodyText = await workerRes.text();
+    res.send(bodyText);
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res
+      .status(404)
+      .set('Cache-Control', 'no-store')
+      .json({ error: 'Not found.' });
   });
 
   if (!IS_PROD) {

@@ -89,6 +89,10 @@ import {
   OperationType,
 } from '../lib/firebase';
 import {
+  fetchAdminStatus,
+  type AdminStatusResponse,
+} from '../lib/adminAuthApi';
+import {
   deleteStorageAsset,
   probeStorageBucketReachable,
 } from '../lib/storageMedia';
@@ -208,6 +212,8 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
   const [storageStatus, setStorageStatus] = useState<
     'checking' | 'ready' | 'unprovisioned'
   >('checking');
+  const [backendAuthStatus, setBackendAuthStatus] =
+    useState<AdminStatusResponse | null>(null);
   const [refreshingWorkspace, setRefreshingWorkspace] = useState(false);
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
   const [showSitePreview, setShowSitePreview] = useState(false);
@@ -257,6 +263,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       setUser(null);
       setNeedsVerification(false);
       setVerificationNotice('');
+      setBackendAuthStatus(null);
       setInquiries([]);
       try {
         window.sessionStorage.removeItem(SESSION_START_KEY);
@@ -393,6 +400,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           mediaSnap,
           versionsSnap,
           bucketReachable,
+          adminApiStatus,
         ] = await Promise.all([
           getDoc(doc(db, 'siteConfig', 'draft')),
           getDoc(doc(db, 'siteConfig', 'public')),
@@ -402,9 +410,11 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           getDocs(collection(db, 'mediaItems')),
           getDocs(collection(db, 'siteVersions')),
           probeStorageBucketReachable(),
+          fetchAdminStatus(user, isManualRefresh).catch(() => null),
         ]);
 
         setStorageStatus(bucketReachable ? 'ready' : 'unprovisioned');
+        setBackendAuthStatus(adminApiStatus);
 
         const publishedExists = publicSnap.exists();
         setHasPublishedDoc(publishedExists);
@@ -2488,7 +2498,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
                           <dt className="text-[#8C8C86]">Last Draft Save</dt>
                           <dd className="text-right text-[#F5F5F4]">{lastDraftSavedAt || 'Not saved yet'}</dd>
                         </div>
-                        <div className="flex justify-between gap-2">
+                        <div className="flex justify-between gap-2 border-b border-white/10 pb-1.5">
                           <dt className="text-[#8C8C86]">Storage Bucket</dt>
                           <dd
                             title={FIREBASE_STORAGE_BUCKET}
@@ -2504,6 +2514,25 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
                               ? 'Active'
                               : storageStatus === 'unprovisioned'
                                 ? 'Needs Console Setup'
+                                : 'Checking...'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-[#8C8C86]">Worker Token API</dt>
+                          <dd
+                            title={backendAuthStatus?.error || ''}
+                            className={
+                              backendAuthStatus?.authorized
+                                ? 'font-semibold text-emerald-400'
+                                : backendAuthStatus
+                                  ? 'font-semibold text-amber-300'
+                                  : 'text-[#8C8C86]'
+                            }
+                          >
+                            {backendAuthStatus?.authorized
+                              ? 'Verified (200)'
+                              : backendAuthStatus
+                                ? `HTTP ${backendAuthStatus.httpStatus}`
                                 : 'Checking...'}
                           </dd>
                         </div>
