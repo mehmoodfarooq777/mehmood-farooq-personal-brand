@@ -29,7 +29,8 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'mehmoodfarooq789@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'mehmoodfarooq789@gmail.com';
     }
 
     function isValidEmail(email) {
@@ -510,7 +511,66 @@ service cloud.firestore {
         && isValidId(docId)
         && docId in ['public', 'draft']
         && isValidSiteConfig(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
+        && incoming().diff(existing()).addedKeys().hasOnly([
+          'brandName',
+          'heroHeading',
+          'tagline',
+          'profession',
+          'location',
+          'heroDescription',
+          'heroPortraitUrl',
+          'heroPortraitAlt',
+          'heroPrimaryCtaLabel',
+          'heroPrimaryCtaUrl',
+          'heroSecondaryCtaLabel',
+          'heroSecondaryCtaUrl',
+          'aboutHeading',
+          'aboutParagraphs',
+          'aboutExperience',
+          'aboutWorkspaceUrl',
+          'aboutWorkspaceAlt',
+          'businessHeading',
+          'businessName',
+          'businessCountry',
+          'businessState',
+          'businessRegistration',
+          'businessIndustry',
+          'businessDescription',
+          'businessWebsiteUrl',
+          'businessLogoUrl',
+          'businessShowcaseUrl',
+          'businessShowcaseAlt',
+          'businessServices',
+          'connectHeading',
+          'connectDescription',
+          'publicEmail',
+          'tiktokUrl',
+          'instagramUrl',
+          'linkedinUrl',
+          'facebookUrl',
+          'customSocialLinks',
+          'welcomeEnabled',
+          'welcomeName',
+          'welcomeTagline',
+          'welcomeDurationMs',
+          'welcomeBgColor',
+          'welcomeStyle',
+          'seoTitle',
+          'seoDescription',
+          'seoKeywords',
+          'seoOgImageUrl',
+          'seoFaviconUrl',
+          'siteBaseUrl',
+          'canonicalUrl',
+          'googleSiteVerification',
+          'pageSeo',
+          'footerDescription',
+          'footerCopyright',
+          'sectionVisibility',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && incoming().diff(existing()).changedKeys().hasOnly([
           'brandName',
           'heroHeading',
           'tagline',
@@ -582,7 +642,18 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(stageId)
         && isValidJourneyStage(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
+        && incoming().diff(existing()).addedKeys().hasOnly([
+          'step',
+          'order',
+          'dateLabel',
+          'title',
+          'description',
+          'imageUrl',
+          'isPublished',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && incoming().diff(existing()).changedKeys().hasOnly([
           'step',
           'order',
           'dateLabel',
@@ -606,7 +677,16 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(principleId)
         && isValidPrinciple(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
+        && incoming().diff(existing()).addedKeys().hasOnly([
+          'number',
+          'order',
+          'title',
+          'summary',
+          'isPublished',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && incoming().diff(existing()).changedKeys().hasOnly([
           'number',
           'order',
           'title',
