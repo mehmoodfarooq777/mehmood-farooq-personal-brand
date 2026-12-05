@@ -7,6 +7,7 @@ interface ExecutiveImageProps {
   className?: string;
   imgClassName?: string;
   priority?: boolean;
+  loading?: boolean;
   width?: number;
   height?: number;
   fallbackTitle?: string;
@@ -18,6 +19,7 @@ export function ExecutiveImage({
   className = '',
   imgClassName = '',
   priority = false,
+  loading = false,
   width,
   height,
   fallbackTitle,
@@ -27,6 +29,19 @@ export function ExecutiveImage({
   useEffect(() => {
     setHasError(false);
   }, [src]);
+
+  if (loading) {
+    return (
+      <div
+        className={`relative overflow-hidden bg-gradient-to-br from-[#151515] via-[#101010] to-[#080808] ${className}`}
+        role="img"
+        aria-busy="true"
+        aria-label={alt}
+      >
+        <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_50%_35%,rgba(212,175,55,0.12),transparent_65%)]" />
+      </div>
+    );
+  }
 
   if (hasError || !src) {
     return (
@@ -48,6 +63,7 @@ export function ExecutiveImage({
   return (
     <div className={`relative overflow-hidden bg-[#151515] ${className}`}>
       <img
+        key={src}
         src={src}
         alt={alt}
         width={width}

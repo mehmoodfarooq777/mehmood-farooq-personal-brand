@@ -125,19 +125,49 @@ export async function handleAdminStatusRequest(
   );
 }
 
-function withAdminSecurityHeaders(pathname: string, response: Response): Response {
-  if (!ADMIN_PATH_REGEX.test(pathname)) {
-    return response;
-  }
+function withResponseCachingHeaders(
+  pathname: string,
+  response: Response,
+  isHtmlFallback = false
+): Response {
   const headers = new Headers(response.headers);
-  headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  headers.set('Cache-Control', 'no-store');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+
+  if (ADMIN_PATH_REGEX.test(pathname)) {
+    headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    headers.set('Cache-Control', 'no-store');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+
+  if (pathname.startsWith('/assets/')) {
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+
+  const contentType = (headers.get('content-type') || '').toLowerCase();
+  if (
+    isHtmlFallback ||
+    pathname === '/' ||
+    pathname === '/index.html' ||
+    contentType.includes('text/html')
+  ) {
+    headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+
+  return response;
 }
 
 export function createWorkerHandler(
@@ -175,7 +205,7 @@ export function createWorkerHandler(
       if (env.ASSETS) {
         const assetResponse = await env.ASSETS.fetch(request);
         if (assetResponse.status !== 404) {
-          return withAdminSecurityHeaders(url.pathname, assetResponse);
+          return withResponseCachingHeaders(url.pathname, assetResponse);
         }
 
         // SPA fallback for client routes without file extensions
@@ -191,10 +221,10 @@ export function createWorkerHandler(
               headers: request.headers,
             })
           );
-          return withAdminSecurityHeaders(url.pathname, fallbackResponse);
+          return withResponseCachingHeaders(url.pathname, fallbackResponse, true);
         }
 
-        return withAdminSecurityHeaders(url.pathname, assetResponse);
+        return withResponseCachingHeaders(url.pathname, assetResponse);
       }
 
       return jsonResponse({ error: 'Not found.' }, 404);

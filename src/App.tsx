@@ -121,6 +121,7 @@ export default function App() {
         <AboutPage
           content={content}
           principles={principles}
+          isConfigLoading={loading}
           onNavigate={navigateTo}
         />
       );
@@ -173,7 +174,11 @@ export default function App() {
     // Default Homepage ('/')
     return (
       <>
-        <HeroSection content={content} onNavigate={navigateTo} />
+        <HeroSection
+          content={content}
+          isConfigLoading={loading}
+          onNavigate={navigateTo}
+        />
         {content.sectionVisibility.about && (
           <AboutSection content={content} onNavigate={navigateTo} />
         )}

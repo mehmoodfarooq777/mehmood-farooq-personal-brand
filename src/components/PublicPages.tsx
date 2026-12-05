@@ -89,10 +89,12 @@ function PublicPageHeader({
 export function AboutPage({
   content,
   principles,
+  isConfigLoading = false,
   onNavigate,
 }: {
   content: LiveSiteContent;
   principles: PrincipleItem[];
+  isConfigLoading?: boolean;
   onNavigate: (path: string) => void;
 }) {
   const paragraphs = content.aboutParagraphs.filter((p) => p.trim().length > 0);
@@ -122,6 +124,7 @@ export function AboutPage({
                     width={900}
                     height={1200}
                     priority
+                    loading={isConfigLoading}
                     className="h-full w-full"
                     imgClassName="object-top"
                     fallbackTitle={content.brandName}

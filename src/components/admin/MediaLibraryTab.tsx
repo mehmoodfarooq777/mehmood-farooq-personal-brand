@@ -17,9 +17,11 @@ import {
   formatBytes,
   optimizeImageForMediaLibrary,
 } from '../../lib/imageOptimizer';
+import { appendImageVersion } from '../../lib/imageVersioning';
 import {
   StorageUploadError,
   uploadImageToStorage,
+  verifyImageUrlReachable,
 } from '../../lib/storageMedia';
 
 export type ImageAssignTarget =
@@ -51,6 +53,7 @@ interface MediaLibraryTabProps {
   ) => Promise<void>;
   onDeleteMedia: (id: string) => Promise<void>;
   onAssignToSection: (target: ImageAssignTarget, url: string) => void;
+  onUploadActivityChange?: (active: boolean) => void;
 }
 
 const CATEGORIES: { id: 'all' | MediaCategory; label: string }[] = [
@@ -73,6 +76,7 @@ export function MediaLibraryTab({
   onUpdateMedia,
   onDeleteMedia,
   onAssignToSection,
+  onUploadActivityChange,
 }: MediaLibraryTabProps) {
   const [filterCat, setFilterCat] = useState<'all' | MediaCategory>('all');
   const [uploadCategory, setUploadCategory] = useState<MediaCategory>('general');
@@ -93,47 +97,52 @@ export function MediaLibraryTab({
     const list = Array.from(files);
     if (list.length === 0) return;
 
-    for (let i = 0; i < list.length; i++) {
-      const file = list[i];
-      setUploadStatus(`Uploading ${file.name} (${i + 1} of ${list.length}) to Firebase Storage...`);
-      setUploadProgress(5);
+    onUploadActivityChange?.(true);
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const file = list[i];
+        setUploadStatus(`Uploading ${file.name} (${i + 1} of ${list.length}) to Firebase Storage...`);
+        setUploadProgress(5);
 
-      try {
-        const uploaded = await uploadImageToStorage(file, {
-          maxDimension: uploadCategory === 'seo' ? 1200 : 1800,
-          onProgress: (pct) => setUploadProgress(pct),
-        });
+        try {
+          const uploaded = await uploadImageToStorage(file, {
+            maxDimension: uploadCategory === 'seo' ? 1200 : 1800,
+            onProgress: (pct) => setUploadProgress(pct),
+          });
 
-        await onUploadMedia({
-          title: uploaded.suggestedTitle,
-          description: '',
-          category: uploadCategory,
-          url: uploaded.url,
-          storagePath: uploaded.storagePath,
-          mimeType: uploaded.mimeType,
-          width: uploaded.width,
-          height: uploaded.height,
-          sizeBytes: uploaded.sizeBytes,
-        });
-        setUploadProgress(100);
-      } catch (err) {
-        if (err instanceof StorageUploadError) {
-          setUploadError(err.message);
-          setFallbackPendingFiles(list.slice(i));
-          setUploadProgress(null);
-          setUploadStatus('');
-          return;
+          await onUploadMedia({
+            title: uploaded.suggestedTitle,
+            description: '',
+            category: uploadCategory,
+            url: uploaded.url,
+            storagePath: uploaded.storagePath,
+            mimeType: uploaded.mimeType,
+            width: uploaded.width,
+            height: uploaded.height,
+            sizeBytes: uploaded.sizeBytes,
+          });
+          setUploadProgress(100);
+        } catch (err) {
+          if (err instanceof StorageUploadError) {
+            setUploadError(err.message);
+            setFallbackPendingFiles(list.slice(i));
+            setUploadProgress(null);
+            setUploadStatus('');
+            return;
+          }
+          setUploadError(
+            err instanceof Error ? err.message : `Failed uploading ${file.name}`
+          );
         }
-        setUploadError(
-          err instanceof Error ? err.message : `Failed uploading ${file.name}`
-        );
       }
-    }
 
-    window.setTimeout(() => {
-      setUploadProgress(null);
-      setUploadStatus('');
-    }, 900);
+      window.setTimeout(() => {
+        setUploadProgress(null);
+        setUploadStatus('');
+      }, 900);
+    } finally {
+      onUploadActivityChange?.(false);
+    }
   }
 
   async function processCompactFallback() {
@@ -142,41 +151,46 @@ export function MediaLibraryTab({
     setUploadError('');
     setFallbackPendingFiles([]);
 
-    for (let i = 0; i < filesToProcess.length; i++) {
-      const file = filesToProcess[i];
-      setUploadStatus(`Compressing ${file.name} (${i + 1} of ${filesToProcess.length}) for compact storage...`);
-      setUploadProgress(10);
+    onUploadActivityChange?.(true);
+    try {
+      for (let i = 0; i < filesToProcess.length; i++) {
+        const file = filesToProcess[i];
+        setUploadStatus(`Compressing ${file.name} (${i + 1} of ${filesToProcess.length}) for compact storage...`);
+        setUploadProgress(10);
 
-      try {
-        const result = await optimizeImageForMediaLibrary(file, {
-          maxDimension: uploadCategory === 'seo' ? 1024 : 1200,
-          maxOutputChars: 220_000,
-          onProgress: (pct) => setUploadProgress(pct),
-        });
+        try {
+          const result = await optimizeImageForMediaLibrary(file, {
+            maxDimension: uploadCategory === 'seo' ? 1024 : 1200,
+            maxOutputChars: 220_000,
+            onProgress: (pct) => setUploadProgress(pct),
+          });
 
-        await onUploadMedia({
-          title: result.suggestedTitle,
-          description: '',
-          category: uploadCategory,
-          url: result.dataUrl,
-          storagePath: '',
-          mimeType: result.mimeType,
-          width: result.width,
-          height: result.height,
-          sizeBytes: result.sizeBytes,
-        });
-        setUploadProgress(100);
-      } catch (err) {
-        setUploadError(
-          err instanceof Error ? err.message : `Failed uploading ${file.name}`
-        );
+          await onUploadMedia({
+            title: result.suggestedTitle,
+            description: '',
+            category: uploadCategory,
+            url: result.dataUrl,
+            storagePath: '',
+            mimeType: result.mimeType,
+            width: result.width,
+            height: result.height,
+            sizeBytes: result.sizeBytes,
+          });
+          setUploadProgress(100);
+        } catch (err) {
+          setUploadError(
+            err instanceof Error ? err.message : `Failed uploading ${file.name}`
+          );
+        }
       }
-    }
 
-    window.setTimeout(() => {
-      setUploadProgress(null);
-      setUploadStatus('');
-    }, 900);
+      window.setTimeout(() => {
+        setUploadProgress(null);
+        setUploadStatus('');
+      }, 900);
+    } finally {
+      onUploadActivityChange?.(false);
+    }
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
@@ -197,24 +211,32 @@ export function MediaLibraryTab({
   async function handleExternalImport(e: FormEvent) {
     e.preventDefault();
     setUploadError('');
-    const cleanUrl = externalUrl.trim();
+    const rawUrl = externalUrl.trim();
     const cleanTitle = clampString(externalTitle || 'External Photograph', 120);
-    if (!cleanUrl || (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('/'))) {
+    if (!rawUrl || (!rawUrl.startsWith('https://') && !rawUrl.startsWith('/'))) {
       setUploadError('Please enter a valid https:// or site asset URL.');
       return;
     }
 
+    const versionedUrl = appendImageVersion(rawUrl);
+    onUploadActivityChange?.(true);
     try {
+      const reachable = await verifyImageUrlReachable(versionedUrl, 2);
+      if (!reachable) {
+        setUploadError('Unable to load image at that URL. Verify the image is publicly accessible before adding it.');
+        return;
+      }
+
       await onUploadMedia({
         title: cleanTitle,
         description: '',
         category: uploadCategory,
-        url: cleanUrl,
+        url: versionedUrl,
         storagePath: '',
         mimeType: 'image/jpeg',
         width: 0,
         height: 0,
-        sizeBytes: cleanUrl.length,
+        sizeBytes: versionedUrl.length,
       });
 
       setExternalUrl('');
@@ -223,6 +245,8 @@ export function MediaLibraryTab({
       setUploadError(
         err instanceof Error ? err.message : 'Unable to add external image URL.'
       );
+    } finally {
+      onUploadActivityChange?.(false);
     }
   }
 
@@ -448,6 +472,7 @@ export function MediaLibraryTab({
               onUpdate={onUpdateMedia}
               onDelete={onDeleteMedia}
               onAssign={onAssignToSection}
+              onUploadActivityChange={onUploadActivityChange}
             />
           ))}
         </div>
@@ -462,6 +487,7 @@ function MediaAssetCard({
   onUpdate,
   onDelete,
   onAssign,
+  onUploadActivityChange,
 }: {
   item: MediaItemRecord;
   saving: boolean;
@@ -471,6 +497,7 @@ function MediaAssetCard({
   ) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onAssign: (target: ImageAssignTarget, url: string) => void;
+  onUploadActivityChange?: (active: boolean) => void;
 }) {
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description);
@@ -490,6 +517,7 @@ function MediaAssetCard({
     setCardError('');
     setPendingReplaceFile(null);
     setReplacing(true);
+    onUploadActivityChange?.(true);
 
     try {
       const uploaded = await uploadImageToStorage(file, {
@@ -514,6 +542,7 @@ function MediaAssetCard({
       }
     } finally {
       setReplacing(false);
+      onUploadActivityChange?.(false);
     }
   }
 
@@ -523,6 +552,7 @@ function MediaAssetCard({
     setPendingReplaceFile(null);
     setCardError('');
     setReplacing(true);
+    onUploadActivityChange?.(true);
 
     try {
       const optimized = await optimizeImageForMediaLibrary(file, {
@@ -543,6 +573,7 @@ function MediaAssetCard({
       );
     } finally {
       setReplacing(false);
+      onUploadActivityChange?.(false);
     }
   }
 

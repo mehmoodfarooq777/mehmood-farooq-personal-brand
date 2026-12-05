@@ -19,8 +19,21 @@ import {
 } from '../data/siteConfig';
 import { db } from '../lib/firebase';
 import { applyClientSeo, resolveRouteSeo } from '../lib/seo';
+import {
+  extractFirestoreTimestampMs,
+  shouldAcceptSiteConfigSnapshot,
+  type SnapshotAcceptanceInput,
+} from '../lib/siteConfigSnapshot';
+
+export {
+  extractFirestoreTimestampMs,
+  shouldAcceptSiteConfigSnapshot,
+  type SnapshotAcceptanceInput,
+};
 
 const WELCOME_CACHE_KEY = 'mf_welcome_prefs_v1';
+const INITIAL_SERVER_GRACE_MS = 2500;
+const VISIBILITY_RESYNC_MIN_INTERVAL_MS = 2000;
 
 function readCachedWelcomePrefs(): Partial<LiveSiteContent> {
   try {
@@ -91,47 +104,113 @@ export function useSiteContent() {
 
   useEffect(() => {
     let active = true;
+    let hasServerSync = false;
+    let graceWindowExpired = false;
+    let currentUpdatedAtMs: number | null = null;
+    let lastServerFetchAt = 0;
+
     const publicConfigRef = doc(db, 'siteConfig', 'public');
 
-    // Force an authoritative server fetch on initial load to avoid stale browser cache
-    void getDocFromServer(publicConfigRef)
-      .then((snap) => {
-        if (!active) return;
-        const exists = snap.exists();
-        const nextContent = exists
-          ? normalizeSiteConfig(snap.data() as Record<string, unknown>)
-          : DEFAULT_LIVE_CONTENT;
-        writeCachedWelcomePrefs(nextContent);
-        setState((prev) => ({
-          ...prev,
-          content: nextContent,
-          hasPublishedConfig: exists,
-          loading: false,
-          lastSyncedAt: Date.now(),
-        }));
-      })
-      .catch(() => {
-        // Real-time listener below handles cached/offline state cleanly
-      });
+    const applyConfigSnapshot = (
+      rawData: Record<string, unknown> | undefined,
+      exists: boolean,
+      fromCache: boolean
+    ) => {
+      if (!active) return;
+      const incomingUpdatedAtMs = extractFirestoreTimestampMs(rawData?.updatedAt);
+      if (
+        !shouldAcceptSiteConfigSnapshot({
+          fromCache,
+          hasServerSync,
+          incomingUpdatedAtMs,
+          currentUpdatedAtMs,
+          graceWindowExpired,
+        })
+      ) {
+        return;
+      }
 
-    // 1. Live published site configuration listener
+      if (!fromCache) {
+        hasServerSync = true;
+      }
+      if (incomingUpdatedAtMs !== null) {
+        currentUpdatedAtMs = incomingUpdatedAtMs;
+      }
+
+      const nextContent = exists
+        ? normalizeSiteConfig(rawData)
+        : DEFAULT_LIVE_CONTENT;
+      writeCachedWelcomePrefs(nextContent);
+      setState((prev) => ({
+        ...prev,
+        content: nextContent,
+        hasPublishedConfig: exists,
+        loading: false,
+        lastSyncedAt: Date.now(),
+      }));
+    };
+
+    const syncConfigFromServer = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastServerFetchAt < VISIBILITY_RESYNC_MIN_INTERVAL_MS) {
+        return;
+      }
+      lastServerFetchAt = now;
+
+      void getDocFromServer(publicConfigRef)
+        .then((snap) => {
+          applyConfigSnapshot(
+            snap.data() as Record<string, unknown> | undefined,
+            snap.exists(),
+            false
+          );
+        })
+        .catch(() => {
+          // If server fetch fails offline, release loading lock once grace window ends
+          if (active && !hasServerSync) {
+            graceWindowExpired = true;
+            setState((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+          }
+        });
+    };
+
+    // If initial server check takes longer than grace window on slow networks, unlock UI cleanly
+    const graceTimer = window.setTimeout(() => {
+      graceWindowExpired = true;
+      if (active && !hasServerSync) {
+        setState((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+      }
+    }, INITIAL_SERVER_GRACE_MS);
+
+    // Authoritative initial server fetch
+    syncConfigFromServer(true);
+
+    // Re-verify latest published document when tab regains visibility or device reconnects
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncConfigFromServer(false);
+      }
+    };
+    const handleWindowFocus = () => {
+      syncConfigFromServer(false);
+    };
+    const handleOnline = () => {
+      syncConfigFromServer(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('online', handleOnline);
+
+    // 1. Live published site configuration listener (ignores stale local cache once synced)
     const unsubConfig = onSnapshot(
       publicConfigRef,
       (configSnap) => {
-        if (!active) return;
-        const exists = configSnap.exists();
-        const nextContent = exists
-          ? normalizeSiteConfig(configSnap.data() as Record<string, unknown>)
-          : DEFAULT_LIVE_CONTENT;
-
-        writeCachedWelcomePrefs(nextContent);
-        setState((prev) => ({
-          ...prev,
-          content: nextContent,
-          hasPublishedConfig: exists,
-          loading: false,
-          lastSyncedAt: Date.now(),
-        }));
+        applyConfigSnapshot(
+          configSnap.data() as Record<string, unknown> | undefined,
+          configSnap.exists(),
+          configSnap.metadata.fromCache
+        );
       },
       (err) => {
         console.warn('Public siteConfig listener fell back to defaults:', err);
@@ -229,6 +308,10 @@ export function useSiteContent() {
 
     return () => {
       active = false;
+      window.clearTimeout(graceTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('online', handleOnline);
       unsubConfig();
       unsubStages();
       unsubPrinciples();

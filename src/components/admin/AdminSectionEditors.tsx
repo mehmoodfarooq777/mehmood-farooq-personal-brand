@@ -375,7 +375,7 @@ export function AboutEditor({
           </h2>
           <button
             type="button"
-            disabled={draft.aboutParagraphs.length >= 10}
+            disabled={draft.aboutParagraphs.length >= 4}
             onClick={() =>
               onChange({
                 ...draft,
@@ -460,7 +460,7 @@ export function AboutEditor({
             </h2>
             <button
               type="button"
-              disabled={draft.aboutExperience.length >= 10}
+              disabled={draft.aboutExperience.length >= 3}
               onClick={() =>
                 onChange({
                   ...draft,
@@ -470,7 +470,7 @@ export function AboutEditor({
                   ],
                 })
               }
-              className="inline-flex min-h-[34px] items-center gap-1 border border-[#D4AF37]/50 bg-[#080808] px-3 py-1 text-xs font-semibold text-[#F2D675] uppercase hover:bg-[#D4AF37] hover:text-[#080808]"
+              className="inline-flex min-h-[34px] items-center gap-1 border border-[#D4AF37]/50 bg-[#080808] px-3 py-1 text-xs font-semibold text-[#F2D675] uppercase hover:bg-[#D4AF37] hover:text-[#080808] disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Add</span>
@@ -669,7 +669,7 @@ export function BusinessEditor({
             </h2>
             <button
               type="button"
-              disabled={draft.businessServices.length >= 12}
+              disabled={draft.businessServices.length >= 3}
               onClick={() =>
                 onChange({
                   ...draft,
@@ -679,7 +679,7 @@ export function BusinessEditor({
                   ],
                 })
               }
-              className="inline-flex min-h-[34px] items-center gap-1 border border-[#D4AF37]/50 bg-[#080808] px-3 py-1 text-xs font-semibold text-[#F2D675] uppercase hover:bg-[#D4AF37] hover:text-[#080808]"
+              className="inline-flex min-h-[34px] items-center gap-1 border border-[#D4AF37]/50 bg-[#080808] px-3 py-1 text-xs font-semibold text-[#F2D675] uppercase hover:bg-[#D4AF37] hover:text-[#080808] disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Add Service</span>

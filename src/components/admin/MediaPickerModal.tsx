@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { Check, Upload, X } from 'lucide-react';
 import type { MediaCategory, MediaItemRecord } from '../../data/siteConfig';
 import { optimizeImageForMediaLibrary } from '../../lib/imageOptimizer';
+import { isSameAssetUrl } from '../../lib/imageVersioning';
 import {
   StorageUploadError,
   uploadImageToStorage,
@@ -24,6 +25,7 @@ interface MediaPickerModalProps {
     height: number;
     sizeBytes: number;
   }) => Promise<string | void>;
+  onUploadActivityChange?: (active: boolean) => void;
   onClose: () => void;
 }
 
@@ -34,6 +36,7 @@ export function MediaPickerModal({
   mediaItems,
   onSelect,
   onUploadMedia,
+  onUploadActivityChange,
   onClose,
 }: MediaPickerModalProps) {
   const [uploading, setUploading] = useState(false);
@@ -49,6 +52,7 @@ export function MediaPickerModal({
     setError('');
     setFallbackFile(null);
     setUploading(true);
+    onUploadActivityChange?.(true);
     setProgress(5);
 
     try {
@@ -78,6 +82,7 @@ export function MediaPickerModal({
       }
     } finally {
       setUploading(false);
+      onUploadActivityChange?.(false);
       setProgress(null);
     }
   }
@@ -88,6 +93,7 @@ export function MediaPickerModal({
     setFallbackFile(null);
     setError('');
     setUploading(true);
+    onUploadActivityChange?.(true);
     setProgress(10);
 
     try {
@@ -113,6 +119,7 @@ export function MediaPickerModal({
       setError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setUploading(false);
+      onUploadActivityChange?.(false);
       setProgress(null);
     }
   }
@@ -193,7 +200,7 @@ export function MediaPickerModal({
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
               {mediaItems.map((item) => {
-                const selected = item.url === currentUrl;
+                const selected = isSameAssetUrl(item.url, currentUrl);
                 return (
                   <button
                     key={item.id}

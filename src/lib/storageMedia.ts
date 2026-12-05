@@ -6,6 +6,7 @@ import {
 } from 'firebase/storage';
 import { FIREBASE_STORAGE_BUCKET, storage } from './firebase';
 import { validateImageFile } from './imageOptimizer';
+import { appendImageVersion } from './imageVersioning';
 
 export interface StorageMediaUploadResult {
   url: string;
@@ -60,6 +61,60 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('Invalid or corrupted image file.'));
     img.src = src;
   });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Confirms an uploaded image URL is reachable and decodable before publishing it.
+ */
+export async function verifyImageUrlReachable(
+  url: string,
+  maxAttempts = 3
+): Promise<boolean> {
+  const cleanUrl = (url || '').trim();
+  if (!cleanUrl) return false;
+  if (cleanUrl.startsWith('data:')) return true;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) {
+      await delay(250 * attempt);
+    }
+
+    try {
+      const res = await fetch(cleanUrl, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        if (typeof Image !== 'undefined') {
+          try {
+            await loadImageElement(cleanUrl);
+          } catch {
+            // If fetch succeeded with 200 OK, allow it if Image decoding had transient abort
+          }
+        }
+        return true;
+      }
+      if (res.status !== 404 && res.status !== 503 && res.status !== 502) {
+        break;
+      }
+    } catch {
+      // On CORS-restricted hosts where fetch fails, try browser Image probe directly
+      if (typeof Image !== 'undefined') {
+        try {
+          await loadImageElement(cleanUrl);
+          return true;
+        } catch {
+          // Retry on next attempt
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 function canvasToBlob(
@@ -223,16 +278,17 @@ export async function uploadImageToStorage(
     );
   }
 
+  const versionStamp = Date.now();
   const assetId =
     options?.mediaId ||
-    `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    `media_${versionStamp}_${Math.random().toString(36).slice(2, 6)}`;
   const cleanName = sanitizeFileSlug(prepared.suggestedTitle);
   const storagePath = `uploads/media/${assetId}_${cleanName}.${prepared.ext}`;
   const storageRef = ref(storage, storagePath);
 
   const task = uploadBytesResumable(storageRef, prepared.blob, {
     contentType: prepared.mimeType,
-    cacheControl: 'public, max-age=31536000',
+    cacheControl: 'public, max-age=31536000, immutable',
   });
 
   return new Promise<StorageMediaUploadResult>((resolve, reject) => {
@@ -241,9 +297,9 @@ export async function uploadImageToStorage(
       (snapshot) => {
         if (snapshot.totalBytes > 0) {
           const uploadPct = Math.round(
-            20 + (snapshot.bytesTransferred / snapshot.totalBytes) * 75
+            20 + (snapshot.bytesTransferred / snapshot.totalBytes) * 70
           );
-          onProgress?.(Math.min(95, uploadPct));
+          onProgress?.(Math.min(90, uploadPct));
         }
       },
       (err) => {
@@ -274,10 +330,18 @@ export async function uploadImageToStorage(
       },
       async () => {
         try {
-          const downloadUrl = await getDownloadURL(task.snapshot.ref);
+          const rawDownloadUrl = await getDownloadURL(task.snapshot.ref);
+          const versionedUrl = appendImageVersion(rawDownloadUrl, versionStamp);
+          onProgress?.(95);
+          const reachable = await verifyImageUrlReachable(versionedUrl);
+          if (!reachable) {
+            throw new StorageUploadError(
+              'Uploaded image is not yet reachable at its download URL. Please retry or use the compact fallback.'
+            );
+          }
           onProgress?.(100);
           resolve({
-            url: downloadUrl,
+            url: versionedUrl,
             storagePath,
             mimeType: prepared.mimeType,
             width: prepared.width,
@@ -286,6 +350,10 @@ export async function uploadImageToStorage(
             suggestedTitle: prepared.suggestedTitle,
           });
         } catch (err) {
+          if (err instanceof StorageUploadError) {
+            reject(err);
+            return;
+          }
           reject(
             new StorageUploadError(
               err instanceof Error

@@ -191,7 +191,7 @@ async function fetchPublicSeoData(): Promise<{
   cachedData = {
     content: nextContent,
     blogPosts: nextPosts,
-    expiresAt: now + 30000,
+    expiresAt: now + 2000,
   };
 
   return { content: nextContent, blogPosts: nextPosts };
@@ -414,7 +414,16 @@ async function startServer() {
         const origin = getRequestOrigin(req);
         const meta = resolveRouteSeo(req.path, content, blogPosts, origin);
         const finalHtml = injectRouteSeoIntoHtml(transformed, meta, content);
-        res.status(200).type('text/html; charset=utf-8').send(finalHtml);
+        res
+          .status(200)
+          .type('text/html; charset=utf-8')
+          .set(
+            'Cache-Control',
+            isAdminPath(req.path)
+              ? 'no-store'
+              : 'public, max-age=0, must-revalidate'
+          )
+          .send(finalHtml);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
         next(err);
@@ -423,9 +432,22 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        index: false,
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
       express.static(distDir, {
         index: false,
-        maxAge: '7d',
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          }
+        },
       })
     );
 
@@ -443,7 +465,12 @@ async function startServer() {
         res
           .status(200)
           .type('text/html; charset=utf-8')
-          .set('Cache-Control', isAdminPath(req.path) ? 'no-store' : 'no-cache')
+          .set(
+            'Cache-Control',
+            isAdminPath(req.path)
+              ? 'no-store'
+              : 'public, max-age=0, must-revalidate'
+          )
           .send(finalHtml);
       } catch (err) {
         next(err);

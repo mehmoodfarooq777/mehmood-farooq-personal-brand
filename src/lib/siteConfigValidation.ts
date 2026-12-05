@@ -74,7 +74,7 @@ export function buildValidatedPlainSnapshot(
   const cleanedParagraphs = source.aboutParagraphs
     .map((p) => clampString(p, 1200))
     .filter((p) => p.length > 0)
-    .slice(0, 10);
+    .slice(0, 4);
 
   const safeParagraphs =
     cleanedParagraphs.length > 0
@@ -83,7 +83,7 @@ export function buildValidatedPlainSnapshot(
 
   const safeExperience = source.aboutExperience
     .filter((e) => e.role.trim() || e.organization.trim())
-    .slice(0, 10)
+    .slice(0, 3)
     .map((exp) => ({
       role: clampString(exp.role || 'Role', 100),
       organization: clampString(exp.organization || '', 100),
@@ -93,7 +93,7 @@ export function buildValidatedPlainSnapshot(
 
   const safeServices = source.businessServices
     .filter((s) => s.title.trim() || s.description.trim())
-    .slice(0, 12)
+    .slice(0, 3)
     .map((svc) => ({
       title: clampString(svc.title || 'Service', 100),
       description: clampString(svc.description || '', 300),
@@ -101,7 +101,7 @@ export function buildValidatedPlainSnapshot(
 
   const safeCustomSocials = source.customSocialLinks
     .filter((l) => l.label.trim() && l.url.trim())
-    .slice(0, 8)
+    .slice(0, 2)
     .map((link) => ({
       label: clampString(link.label, 60),
       url: clampString(link.url, 300),
@@ -355,21 +355,49 @@ export function findSiteConfigRuleViolation(
   const stringChecks: Array<[string, number, number]> = [
     ['brandName', 2, 100],
     ['heroHeading', 2, 140],
+    ['tagline', 2, 140],
+    ['profession', 2, 160],
+    ['location', 2, 80],
+    ['heroDescription', 10, 500],
     ['heroPortraitUrl', 1, 700000],
+    ['heroPortraitAlt', 0, 240],
+    ['heroPrimaryCtaLabel', 1, 60],
+    ['heroPrimaryCtaUrl', 1, 300],
+    ['heroSecondaryCtaLabel', 1, 60],
+    ['heroSecondaryCtaUrl', 1, 300],
+    ['aboutHeading', 2, 140],
     ['aboutWorkspaceUrl', 1, 700000],
+    ['aboutWorkspaceAlt', 0, 240],
+    ['businessHeading', 2, 140],
     ['businessName', 2, 140],
+    ['businessCountry', 2, 120],
+    ['businessState', 2, 120],
+    ['businessRegistration', 2, 120],
+    ['businessIndustry', 2, 120],
+    ['businessDescription', 10, 600],
     ['businessWebsiteUrl', 8, 300],
     ['businessLogoUrl', 0, 700000],
     ['businessShowcaseUrl', 1, 700000],
+    ['businessShowcaseAlt', 0, 240],
+    ['connectHeading', 2, 140],
+    ['connectDescription', 10, 500],
     ['publicEmail', 5, 160],
+    ['tiktokUrl', 8, 300],
+    ['instagramUrl', 8, 300],
+    ['linkedinUrl', 8, 300],
+    ['facebookUrl', 8, 300],
+    ['welcomeName', 2, 100],
+    ['welcomeTagline', 2, 140],
     ['welcomeBgColor', 7, 7],
     ['seoTitle', 2, 160],
     ['seoDescription', 10, 320],
+    ['seoKeywords', 0, 400],
     ['seoOgImageUrl', 0, 700000],
     ['seoFaviconUrl', 0, 700000],
     ['siteBaseUrl', 0, 300],
     ['canonicalUrl', 0, 300],
     ['googleSiteVerification', 0, 200],
+    ['footerDescription', 0, 300],
     ['footerCopyright', 2, 160],
   ];
 
@@ -399,62 +427,137 @@ export function findSiteConfigRuleViolation(
     return 'welcomeStyle must be cinematic, editorial, or minimal';
   }
 
-  if (!Array.isArray(payload.aboutParagraphs) || payload.aboutParagraphs.length < 1 || payload.aboutParagraphs.length > 10) {
-    return 'aboutParagraphs must have 1 to 10 items';
+  if (
+    !Array.isArray(payload.aboutParagraphs) ||
+    payload.aboutParagraphs.length < 1 ||
+    payload.aboutParagraphs.length > 4
+  ) {
+    return 'aboutParagraphs must have 1 to 4 items';
   }
-  if (typeof payload.aboutParagraphs[0] !== 'string' || payload.aboutParagraphs[0].length > 1200) {
-    return 'aboutParagraphs[0] must be a string <= 1200 chars';
-  }
-
-  if (!Array.isArray(payload.aboutExperience) || payload.aboutExperience.length > 10) {
-    return 'aboutExperience must have at most 10 items';
-  }
-  if (payload.aboutExperience.length > 0) {
-    const firstExp = payload.aboutExperience[0] as Record<string, unknown>;
-    const allowedExp = new Set(['role', 'organization', 'period', 'summary']);
-    if (!firstExp || typeof firstExp !== 'object' || Object.keys(firstExp).some((k) => !allowedExp.has(k))) {
-      return 'aboutExperience[0] contains disallowed keys';
+  for (let i = 0; i < payload.aboutParagraphs.length; i++) {
+    const p = payload.aboutParagraphs[i];
+    if (typeof p !== 'string' || p.length > 1200 || (i === 0 && p.length < 1)) {
+      return `aboutParagraphs[${i}] must be a valid string <= 1200 chars`;
     }
   }
 
-  if (!Array.isArray(payload.businessServices) || payload.businessServices.length > 12) {
-    return 'businessServices must have at most 12 items';
+  if (!Array.isArray(payload.aboutExperience) || payload.aboutExperience.length > 3) {
+    return 'aboutExperience must have at most 3 items';
   }
-  if (payload.businessServices.length > 0) {
-    const firstSvc = payload.businessServices[0] as Record<string, unknown>;
-    const allowedSvc = new Set(['title', 'description']);
-    if (!firstSvc || typeof firstSvc !== 'object' || Object.keys(firstSvc).some((k) => !allowedSvc.has(k))) {
-      return 'businessServices[0] contains disallowed keys';
+  const expLimits: Array<[string, number]> = [
+    ['role', 100],
+    ['organization', 100],
+    ['period', 50],
+    ['summary', 300],
+  ];
+  for (let i = 0; i < payload.aboutExperience.length; i++) {
+    const item = payload.aboutExperience[i] as Record<string, unknown>;
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      Object.keys(item).length !== 4
+    ) {
+      return `aboutExperience[${i}] must contain exactly 4 fields`;
+    }
+    for (const [k, maxLen] of expLimits) {
+      if (typeof item[k] !== 'string' || item[k].length > maxLen) {
+        return `aboutExperience[${i}].${k} must be a string <= ${maxLen} chars`;
+      }
     }
   }
 
-  if (!Array.isArray(payload.customSocialLinks) || payload.customSocialLinks.length > 8) {
-    return 'customSocialLinks must have at most 8 items';
+  if (!Array.isArray(payload.businessServices) || payload.businessServices.length > 3) {
+    return 'businessServices must have at most 3 items';
   }
-  if (payload.customSocialLinks.length > 0) {
-    const firstSocial = payload.customSocialLinks[0] as Record<string, unknown>;
-    const allowedSocial = new Set(['label', 'url']);
-    if (!firstSocial || typeof firstSocial !== 'object' || Object.keys(firstSocial).some((k) => !allowedSocial.has(k))) {
-      return 'customSocialLinks[0] contains disallowed keys';
+  const svcLimits: Array<[string, number]> = [
+    ['title', 100],
+    ['description', 300],
+  ];
+  for (let i = 0; i < payload.businessServices.length; i++) {
+    const item = payload.businessServices[i] as Record<string, unknown>;
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      Object.keys(item).length !== 2
+    ) {
+      return `businessServices[${i}] must contain exactly 2 fields`;
+    }
+    for (const [k, maxLen] of svcLimits) {
+      if (typeof item[k] !== 'string' || item[k].length > maxLen) {
+        return `businessServices[${i}].${k} must be a string <= ${maxLen} chars`;
+      }
+    }
+  }
+
+  if (!Array.isArray(payload.customSocialLinks) || payload.customSocialLinks.length > 2) {
+    return 'customSocialLinks must have at most 2 items';
+  }
+  const socialLimits: Array<[string, number]> = [
+    ['label', 60],
+    ['url', 300],
+  ];
+  for (let i = 0; i < payload.customSocialLinks.length; i++) {
+    const item = payload.customSocialLinks[i] as Record<string, unknown>;
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      Object.keys(item).length !== 2
+    ) {
+      return `customSocialLinks[${i}] must contain exactly 2 fields`;
+    }
+    for (const [k, maxLen] of socialLimits) {
+      if (typeof item[k] !== 'string' || item[k].length > maxLen) {
+        return `customSocialLinks[${i}].${k} must be a string <= ${maxLen} chars`;
+      }
     }
   }
 
   const vis = payload.sectionVisibility as Record<string, unknown> | undefined;
   const visKeys = ['about', 'journey', 'business', 'principles', 'connect'];
-  if (!vis || typeof vis !== 'object' || Object.keys(vis).length !== 5 || !visKeys.every((k) => typeof vis[k] === 'boolean')) {
+  if (
+    !vis ||
+    typeof vis !== 'object' ||
+    Array.isArray(vis) ||
+    Object.keys(vis).length !== 5 ||
+    !visKeys.every((k) => typeof vis[k] === 'boolean')
+  ) {
     return 'sectionVisibility must contain exactly 5 boolean keys';
   }
 
   const pageSeo = payload.pageSeo as Record<string, Record<string, unknown>> | undefined;
   const pageKeys = ['about', 'journey', 'business', 'experience', 'contact', 'blog'];
-  const entryKeys = ['title', 'description', 'keywords', 'canonicalUrl', 'ogImageUrl'];
-  if (!pageSeo || typeof pageSeo !== 'object' || Object.keys(pageSeo).length !== 6) {
+  const entryLimits: Array<[string, number]> = [
+    ['title', 160],
+    ['description', 320],
+    ['keywords', 400],
+    ['canonicalUrl', 300],
+    ['ogImageUrl', 700000],
+  ];
+  if (
+    !pageSeo ||
+    typeof pageSeo !== 'object' ||
+    Array.isArray(pageSeo) ||
+    Object.keys(pageSeo).length !== 6
+  ) {
     return 'pageSeo must contain exactly 6 page entries';
   }
   for (const pk of pageKeys) {
     const entry = pageSeo[pk];
-    if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 5 || !entryKeys.every((ek) => typeof entry[ek] === 'string')) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      Object.keys(entry).length !== 5
+    ) {
       return `pageSeo.${pk} must contain exactly 5 string fields`;
+    }
+    for (const [ek, maxLen] of entryLimits) {
+      if (typeof entry[ek] !== 'string' || entry[ek].length > maxLen) {
+        return `pageSeo.${pk}.${ek} must be a string <= ${maxLen} chars`;
+      }
     }
   }
 

@@ -6,10 +6,15 @@ import { ExecutiveImage } from './ExecutiveImage';
 
 interface HeroSectionProps {
   content: LiveSiteContent;
+  isConfigLoading?: boolean;
   onNavigate?: (path: string) => void;
 }
 
-export function HeroSection({ content, onNavigate }: HeroSectionProps) {
+export function HeroSection({
+  content,
+  isConfigLoading = false,
+  onNavigate,
+}: HeroSectionProps) {
   const isExternalPrimary = content.heroPrimaryCtaUrl.startsWith('http');
   const isExternalSecondary = content.heroSecondaryCtaUrl.startsWith('http');
 
@@ -112,6 +117,7 @@ export function HeroSection({ content, onNavigate }: HeroSectionProps) {
                   width={900}
                   height={1200}
                   priority
+                  loading={isConfigLoading}
                   className="h-full w-full"
                   imgClassName="object-top transition-transform duration-500 hover:scale-[1.02]"
                   fallbackTitle={content.brandName}

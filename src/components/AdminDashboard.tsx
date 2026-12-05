@@ -96,6 +96,11 @@ import {
   type AdminStatusResponse,
 } from '../lib/adminAuthApi';
 import {
+  appendImageVersion,
+  isNonVersionableImageUrl,
+  isSameAssetUrl,
+} from '../lib/imageVersioning';
+import {
   deleteStorageAsset,
   probeStorageBucketReachable,
 } from '../lib/storageMedia';
@@ -165,6 +170,23 @@ function reportAndFormatFirestoreError(
   } catch (wrapped) {
     return extractReadableFirebaseError(wrapped);
   }
+}
+
+function collectReferencedImageUrls(
+  content: LiveSiteContent | null,
+  stageList: JourneyStage[]
+): string[] {
+  if (!content) return [];
+  return [
+    content.heroPortraitUrl,
+    content.aboutWorkspaceUrl,
+    content.businessShowcaseUrl,
+    content.businessLogoUrl,
+    content.seoOgImageUrl,
+    content.seoFaviconUrl,
+    ...Object.values(content.pageSeo).map((entry) => entry.ogImageUrl),
+    ...stageList.map((s) => s.imageUrl || ''),
+  ].filter(Boolean);
 }
 
 export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
@@ -254,6 +276,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
   >('all');
 
   const [pickerState, setPickerState] = useState<PickerState | null>(null);
+  const [activeUploadCount, setActiveUploadCount] = useState(0);
+  const livePublicContentRef = useRef<LiveSiteContent | null>(null);
+  const pendingStorageCleanupRef = useRef<Map<string, string>>(new Map());
+
+  const handleUploadActivityChange = useCallback((active: boolean) => {
+    setActiveUploadCount((prev) => Math.max(0, prev + (active ? 1 : -1)));
+  }, []);
 
   const hasPendingChanges =
     hasUnpublishedChanges || hasStagesChanges || hasPrinciplesChanges;
@@ -405,8 +434,12 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           bucketReachable,
           adminApiStatus,
         ] = await Promise.all([
-          getDoc(doc(db, 'siteConfig', 'draft')),
-          getDoc(doc(db, 'siteConfig', 'public')),
+          getDocFromServer(doc(db, 'siteConfig', 'draft')).catch(() =>
+            getDoc(doc(db, 'siteConfig', 'draft'))
+          ),
+          getDocFromServer(doc(db, 'siteConfig', 'public')).catch(() =>
+            getDoc(doc(db, 'siteConfig', 'public'))
+          ),
           getDocs(collection(db, 'journeyStages')),
           getDocs(collection(db, 'principles')),
           getDocs(collection(db, 'blogPosts')),
@@ -421,6 +454,11 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
         const publishedExists = publicSnap.exists();
         setHasPublishedDoc(publishedExists);
+
+        const normalizedPublic = publishedExists
+          ? normalizeSiteConfig(publicSnap.data() as Record<string, unknown>)
+          : null;
+        livePublicContentRef.current = normalizedPublic;
 
         if (publishedExists) {
           const updatedAt = (publicSnap.data() as { updatedAt?: { toDate?: () => Date } })
@@ -439,18 +477,14 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           }
           const normalizedDraft = normalizeSiteConfig(draftRaw);
           setDraftContent(normalizedDraft);
-          if (publishedExists) {
-            const publicStr = JSON.stringify(
-              normalizeSiteConfig(publicSnap.data() as Record<string, unknown>)
-            );
+          if (normalizedPublic) {
+            const publicStr = JSON.stringify(normalizedPublic);
             setHasUnpublishedChanges(JSON.stringify(normalizedDraft) !== publicStr);
           } else {
             setHasUnpublishedChanges(true);
           }
-        } else if (publishedExists) {
-          setDraftContent(
-            normalizeSiteConfig(publicSnap.data() as Record<string, unknown>)
-          );
+        } else if (normalizedPublic) {
+          setDraftContent(normalizedPublic);
           setHasUnpublishedChanges(false);
         } else {
           setDraftContent(DEFAULT_LIVE_CONTENT);
@@ -792,6 +826,10 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
   async function handleSaveDraft() {
     if (!user || !isAuthorized) return;
+    if (activeUploadCount > 0) {
+      setErrorMessage('Please wait for the active image upload to finish before saving.');
+      return;
+    }
     setErrorMessage('');
 
     const snapshot = buildValidatedPlainSnapshot(draftContent);
@@ -840,6 +878,10 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
   async function handlePublishConfirmed() {
     if (!user || !isAuthorized) return;
+    if (activeUploadCount > 0) {
+      setErrorMessage('Please wait for the active image upload to complete before publishing.');
+      return;
+    }
     setShowPublishConfirm(false);
     setErrorMessage('');
 
@@ -990,6 +1032,22 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         route,
         blogPosts.length > 0 ? blogPosts : DEFAULT_BLOG_POSTS
       );
+      livePublicContentRef.current = snapshot;
+
+      if (pendingStorageCleanupRef.current.size > 0) {
+        const stillLiveUrls = collectReferencedImageUrls(snapshot, nextStages);
+        const mediaPathsInUse = new Set(
+          mediaItems.map((m) => m.storagePath).filter(Boolean)
+        );
+        for (const [oldPath, oldUrl] of pendingStorageCleanupRef.current.entries()) {
+          const referencedLive = stillLiveUrls.some((u) => isSameAssetUrl(u, oldUrl));
+          if (!referencedLive && !mediaPathsInUse.has(oldPath)) {
+            void deleteStorageAsset(oldPath);
+            pendingStorageCleanupRef.current.delete(oldPath);
+          }
+        }
+      }
+
       const nowLabel = new Date().toLocaleString();
       setDraftContent(snapshot);
       setStages(nextStages);
@@ -1305,47 +1363,76 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
       await updateDoc(doc(db, 'mediaItems', item.id), patch);
 
-      if (
-        updates.url &&
-        updates.url !== item.url &&
-        item.storagePath &&
-        updates.storagePath !== item.storagePath
-      ) {
-        void deleteStorageAsset(item.storagePath);
-      }
+      const newUrl = updates.url;
+      if (newUrl && newUrl !== item.url) {
+        if (item.storagePath && updates.storagePath !== item.storagePath) {
+          const liveUrls = collectReferencedImageUrls(livePublicContentRef.current, stages);
+          const referencedLive = liveUrls.some((u) => isSameAssetUrl(u, item.url));
+          if (referencedLive) {
+            pendingStorageCleanupRef.current.set(item.storagePath, item.url);
+          } else {
+            void deleteStorageAsset(item.storagePath);
+          }
+        }
 
-      // If this asset URL is currently assigned in draftContent, replace references automatically
-      if (updates.url && updates.url !== item.url) {
+        // Propagate replaced media URL into draftContent & stages cleanly outside state updaters
         const oldUrl = item.url;
-        const newUrl = updates.url;
-        setDraftContent((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          const slotKeys = [
-            'heroPortraitUrl',
-            'aboutWorkspaceUrl',
-            'businessShowcaseUrl',
-            'businessLogoUrl',
-            'seoOgImageUrl',
-            'seoFaviconUrl',
-          ] as const;
-          for (const key of slotKeys) {
-            if (next[key] === oldUrl) {
-              next[key] = newUrl;
-              changed = true;
-            }
+        let draftChanged = false;
+        const nextDraft: LiveSiteContent = {
+          ...draftContent,
+          pageSeo: { ...draftContent.pageSeo },
+        };
+        const slotKeys = [
+          'heroPortraitUrl',
+          'aboutWorkspaceUrl',
+          'businessShowcaseUrl',
+          'businessLogoUrl',
+          'seoOgImageUrl',
+          'seoFaviconUrl',
+        ] as const;
+        for (const key of slotKeys) {
+          if (isSameAssetUrl(nextDraft[key], oldUrl)) {
+            nextDraft[key] = newUrl;
+            draftChanged = true;
           }
-          if (changed) {
-            setHasUnpublishedChanges(true);
+        }
+        const seoKeys = Object.keys(nextDraft.pageSeo) as Array<keyof typeof nextDraft.pageSeo>;
+        for (const seoKey of seoKeys) {
+          if (isSameAssetUrl(nextDraft.pageSeo[seoKey].ogImageUrl, oldUrl)) {
+            nextDraft.pageSeo[seoKey] = {
+              ...nextDraft.pageSeo[seoKey],
+              ogImageUrl: newUrl,
+            };
+            draftChanged = true;
           }
-          return changed ? next : prev;
+        }
+        if (draftChanged) {
+          setDraftContent(nextDraft);
+          setHasUnpublishedChanges(true);
+        }
+
+        let stagesChanged = false;
+        const nextStages = stages.map((stage) => {
+          if (stage.imageUrl && isSameAssetUrl(stage.imageUrl, oldUrl)) {
+            stagesChanged = true;
+            return { ...stage, imageUrl: newUrl };
+          }
+          return stage;
         });
+        if (stagesChanged) {
+          setStages(nextStages);
+          setHasStagesChanges(true);
+        }
       }
 
       setMediaItems((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, ...updates } : m))
       );
-      showNotice(`Updated media asset "${updates.title ?? item.title}".`);
+      showNotice(
+        updates.url && updates.url !== item.url
+          ? `Updated "${updates.title ?? item.title}". Click "Publish Changes" to push the updated photo live.`
+          : `Updated media asset "${updates.title ?? item.title}".`
+      );
     } catch (err) {
       const msg = reportAndFormatFirestoreError(
         err,
@@ -1368,7 +1455,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       await ensureVerifiedAdminSession(`deleteMedia(mediaItems/${id})`);
       await deleteDoc(doc(db, 'mediaItems', id));
       if (target?.storagePath) {
-        await deleteStorageAsset(target.storagePath);
+        const liveUrls = collectReferencedImageUrls(livePublicContentRef.current, stages);
+        const referencedLive = liveUrls.some((u) => isSameAssetUrl(u, target.url));
+        if (referencedLive) {
+          pendingStorageCleanupRef.current.set(target.storagePath, target.url);
+        } else {
+          await deleteStorageAsset(target.storagePath);
+        }
       }
       setMediaItems((prev) => prev.filter((m) => m.id !== id));
       showNotice('Photograph removed from Media Library.');
@@ -1382,9 +1475,13 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
   }
 
   function handleAssignImageToSection(target: ImageAssignTarget, url: string) {
+    const versioned =
+      !isNonVersionableImageUrl(url) && isSameAssetUrl(url, draftContent[target])
+        ? appendImageVersion(url)
+        : url;
     updateDraft({
       ...draftContent,
-      [target]: url,
+      [target]: versioned,
     });
     showNotice('Assigned photograph to draft configuration. Save Draft or Publish Changes to update the live site.');
   }
@@ -2040,7 +2137,19 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     currentUrl: string,
     onSelect: (url: string) => void
   ) => {
-    setPickerState({ title, category, currentUrl, onSelect });
+    setPickerState({
+      title,
+      category,
+      currentUrl,
+      onSelect: (selectedUrl: string) => {
+        const nextUrl =
+          !isNonVersionableImageUrl(selectedUrl) &&
+          isSameAssetUrl(selectedUrl, currentUrl)
+            ? appendImageVersion(selectedUrl)
+            : selectedUrl;
+        onSelect(nextUrl);
+      },
+    });
   };
 
   return (
@@ -2225,22 +2334,28 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
 
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || activeUploadCount > 0}
                 onClick={handleSaveDraft}
                 className="inline-flex min-h-[40px] items-center gap-2 border border-[#D4AF37]/60 bg-[#080808] px-4 py-2 text-xs font-semibold tracking-wider text-[#F2D675] uppercase transition-colors hover:bg-[#1E1E1E] disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{saving ? 'Saving...' : 'Save Draft'}</span>
+                <span>
+                  {activeUploadCount > 0
+                    ? 'Uploading Photo...'
+                    : saving
+                      ? 'Saving...'
+                      : 'Save Draft'}
+                </span>
               </button>
 
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || activeUploadCount > 0}
                 onClick={() => setShowPublishConfirm(true)}
                 className="inline-flex min-h-[40px] items-center gap-2 bg-[#D4AF37] px-5 py-2 text-xs font-semibold tracking-wider text-[#080808] uppercase transition-colors hover:bg-[#F2D675] disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Publish Changes</span>
+                <span>{activeUploadCount > 0 ? 'Upload In Progress...' : 'Publish Changes'}</span>
               </button>
             </div>
           </div>
@@ -2633,6 +2748,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
                 onUpdateMedia={handleUpdateMedia}
                 onDeleteMedia={handleDeleteMedia}
                 onAssignToSection={handleAssignImageToSection}
+                onUploadActivityChange={handleUploadActivityChange}
               />
             )}
 
@@ -2835,7 +2951,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
                     </div>
                     <button
                       type="button"
-                      disabled={draftContent.customSocialLinks.length >= 8}
+                      disabled={draftContent.customSocialLinks.length >= 2}
                       onClick={() =>
                         updateDraft({
                           ...draftContent,
@@ -3425,6 +3541,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           mediaItems={mediaItems}
           onSelect={pickerState.onSelect}
           onUploadMedia={handleUploadMedia}
+          onUploadActivityChange={handleUploadActivityChange}
           onClose={() => setPickerState(null)}
         />
       )}
@@ -3458,9 +3575,9 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
               </button>
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || activeUploadCount > 0}
                 onClick={handlePublishConfirmed}
-                className="min-h-[42px] bg-[#D4AF37] px-5 py-2 text-xs font-semibold tracking-wider text-[#080808] uppercase hover:bg-[#F2D675]"
+                className="min-h-[42px] bg-[#D4AF37] px-5 py-2 text-xs font-semibold tracking-wider text-[#080808] uppercase hover:bg-[#F2D675] disabled:opacity-50"
               >
                 {saving ? 'Publishing...' : 'Confirm Publish'}
               </button>

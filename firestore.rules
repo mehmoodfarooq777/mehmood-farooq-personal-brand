@@ -46,8 +46,7 @@ service cloud.firestore {
 
     function isValidSectionVisibility(vis) {
       return vis is map
-        && vis.keys().size() == 5
-        && vis.keys().hasOnly(['about', 'journey', 'business', 'principles', 'connect'])
+        && vis.size() == 5
         && vis.about is bool
         && vis.journey is bool
         && vis.business is bool
@@ -55,120 +54,148 @@ service cloud.firestore {
         && vis.connect is bool;
     }
 
+    function isValidSeoEntry(e) {
+      return e is map
+        && e.size() == 5
+        && e.title.matches('(?s)^.{0,160}$')
+        && e.description.matches('(?s)^.{0,320}$')
+        && e.keywords.matches('(?s)^.{0,400}$')
+        && e.canonicalUrl.matches('(?s)^.{0,300}$')
+        && e.ogImageUrl is string && e.ogImageUrl.size() <= 700000;
+    }
+
     function isValidPageSeoMap(p) {
       return p is map
-        && p.keys().size() == 6
-        && p.keys().hasOnly(['about', 'journey', 'business', 'experience', 'contact', 'blog'])
-        && p.about is map && p.about.keys().size() == 5 && p.about.title is string && p.about.title.size() <= 160
-        && p.journey is map && p.journey.keys().size() == 5
-        && p.business is map && p.business.keys().size() == 5
-        && p.experience is map && p.experience.keys().size() == 5
-        && p.contact is map && p.contact.keys().size() == 5
-        && p.blog is map && p.blog.keys().size() == 5;
+        && p.size() == 6
+        && isValidSeoEntry(p.about)
+        && isValidSeoEntry(p.journey)
+        && isValidSeoEntry(p.business)
+        && isValidSeoEntry(p.experience)
+        && isValidSeoEntry(p.contact)
+        && isValidSeoEntry(p.blog);
+    }
+
+    function isValidExpItem(e) {
+      return e is map
+        && e.size() == 4
+        && e.role.matches('(?s)^.{0,100}$')
+        && e.organization.matches('(?s)^.{0,100}$')
+        && e.period.matches('(?s)^.{0,50}$')
+        && e.summary.matches('(?s)^.{0,300}$');
+    }
+
+    function isValidServiceItem(s) {
+      return s is map
+        && s.size() == 2
+        && s.title.matches('(?s)^.{0,100}$')
+        && s.description.matches('(?s)^.{0,300}$');
+    }
+
+    function isValidSocialItem(l) {
+      return l is map
+        && l.size() == 2
+        && l.label.matches('(?s)^.{0,60}$')
+        && l.url.matches('(?s)^.{0,300}$');
+    }
+
+    function isValidParaList(a) {
+      return a is list && a.size() >= 1 && a.size() <= 4
+        && a[0] is string && a[0].size() >= 1 && a[0].size() <= 1200
+        && (a.size() <= 1 || (a[1] is string && a[1].size() <= 1200))
+        && (a.size() <= 2 || (a[2] is string && a[2].size() <= 1200))
+        && (a.size() <= 3 || (a[3] is string && a[3].size() <= 1200));
+    }
+
+    function isValidExpList(a) {
+      return a is list && a.size() <= 3
+        && (a.size() <= 0 || isValidExpItem(a[0]))
+        && (a.size() <= 1 || isValidExpItem(a[1]))
+        && (a.size() <= 2 || isValidExpItem(a[2]));
+    }
+
+    function isValidSvcList(a) {
+      return a is list && a.size() <= 3
+        && (a.size() <= 0 || isValidServiceItem(a[0]))
+        && (a.size() <= 1 || isValidServiceItem(a[1]))
+        && (a.size() <= 2 || isValidServiceItem(a[2]));
+    }
+
+    function isValidSocList(a) {
+      return a is list && a.size() <= 2
+        && (a.size() <= 0 || isValidSocialItem(a[0]))
+        && (a.size() <= 1 || isValidSocialItem(a[1]));
+    }
+
+    function isValidSiteConfigScalarsA(d) {
+      return d.brandName.matches('(?s)^.{2,100}$')
+        && d.heroHeading.matches('(?s)^.{2,140}$')
+        && d.tagline.matches('(?s)^.{2,140}$')
+        && d.profession.matches('(?s)^.{2,160}$')
+        && d.location.matches('(?s)^.{2,80}$')
+        && d.heroDescription.matches('(?s)^.{10,500}$')
+        && d.heroPortraitUrl is string && d.heroPortraitUrl != '' && d.heroPortraitUrl.size() <= 700000
+        && d.heroPortraitAlt.matches('(?s)^.{0,240}$')
+        && d.heroPrimaryCtaLabel.matches('(?s)^.{1,60}$')
+        && d.heroPrimaryCtaUrl.matches('(?s)^.{1,300}$')
+        && d.heroSecondaryCtaLabel.matches('(?s)^.{1,60}$')
+        && d.heroSecondaryCtaUrl.matches('(?s)^.{1,300}$')
+        && d.aboutHeading.matches('(?s)^.{2,140}$')
+        && d.aboutWorkspaceUrl is string && d.aboutWorkspaceUrl != '' && d.aboutWorkspaceUrl.size() <= 700000
+        && d.aboutWorkspaceAlt.matches('(?s)^.{0,240}$')
+        && d.businessHeading.matches('(?s)^.{2,140}$')
+        && d.businessName.matches('(?s)^.{2,140}$')
+        && d.businessCountry.matches('(?s)^.{2,120}$')
+        && d.businessState.matches('(?s)^.{2,120}$')
+        && d.businessRegistration.matches('(?s)^.{2,120}$')
+        && d.businessIndustry.matches('(?s)^.{2,120}$')
+        && d.businessDescription.matches('(?s)^.{10,600}$')
+        && d.businessWebsiteUrl.matches('(?s)^.{8,300}$')
+        && d.businessLogoUrl is string && d.businessLogoUrl.size() <= 700000
+        && d.businessShowcaseUrl is string && d.businessShowcaseUrl != '' && d.businessShowcaseUrl.size() <= 700000
+        && d.businessShowcaseAlt.matches('(?s)^.{0,240}$');
+    }
+
+    function isValidSiteConfigScalarsB(d) {
+      return d.connectHeading.matches('(?s)^.{2,140}$')
+        && d.connectDescription.matches('(?s)^.{10,500}$')
+        && d.publicEmail.size() <= 160 && d.publicEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && d.tiktokUrl.matches('(?s)^.{8,300}$')
+        && d.instagramUrl.matches('(?s)^.{8,300}$')
+        && d.linkedinUrl.matches('(?s)^.{8,300}$')
+        && d.facebookUrl.matches('(?s)^.{8,300}$')
+        && d.welcomeEnabled is bool
+        && d.welcomeName.matches('(?s)^.{2,100}$')
+        && d.welcomeTagline.matches('(?s)^.{2,140}$')
+        && d.welcomeDurationMs is number
+        && d.welcomeDurationMs >= 2000
+        && d.welcomeDurationMs <= 6000
+        && d.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
+        && d.welcomeStyle in ['cinematic', 'editorial', 'minimal']
+        && d.seoTitle.matches('(?s)^.{2,160}$')
+        && d.seoDescription.matches('(?s)^.{10,320}$')
+        && d.seoKeywords.matches('(?s)^.{0,400}$')
+        && d.seoOgImageUrl is string && d.seoOgImageUrl.size() <= 700000
+        && d.seoFaviconUrl is string && d.seoFaviconUrl.size() <= 700000
+        && d.siteBaseUrl.matches('(?s)^.{0,300}$')
+        && d.canonicalUrl.matches('(?s)^.{0,300}$')
+        && d.googleSiteVerification.matches('(?s)^.{0,200}$')
+        && d.footerDescription.matches('(?s)^.{0,300}$')
+        && d.footerCopyright.matches('(?s)^.{2,160}$');
     }
 
     // -------------------------------------------------------------------------
     // Validation Blueprints
     // -------------------------------------------------------------------------
     function isValidSiteConfig(data) {
-      return data.keys().size() == 57
-        && data.keys().hasOnly([
-          'brandName',
-          'heroHeading',
-          'tagline',
-          'profession',
-          'location',
-          'heroDescription',
-          'heroPortraitUrl',
-          'heroPortraitAlt',
-          'heroPrimaryCtaLabel',
-          'heroPrimaryCtaUrl',
-          'heroSecondaryCtaLabel',
-          'heroSecondaryCtaUrl',
-          'aboutHeading',
-          'aboutParagraphs',
-          'aboutExperience',
-          'aboutWorkspaceUrl',
-          'aboutWorkspaceAlt',
-          'businessHeading',
-          'businessName',
-          'businessCountry',
-          'businessState',
-          'businessRegistration',
-          'businessIndustry',
-          'businessDescription',
-          'businessWebsiteUrl',
-          'businessLogoUrl',
-          'businessShowcaseUrl',
-          'businessShowcaseAlt',
-          'businessServices',
-          'connectHeading',
-          'connectDescription',
-          'publicEmail',
-          'tiktokUrl',
-          'instagramUrl',
-          'linkedinUrl',
-          'facebookUrl',
-          'customSocialLinks',
-          'welcomeEnabled',
-          'welcomeName',
-          'welcomeTagline',
-          'welcomeDurationMs',
-          'welcomeBgColor',
-          'welcomeStyle',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'seoOgImageUrl',
-          'seoFaviconUrl',
-          'siteBaseUrl',
-          'canonicalUrl',
-          'googleSiteVerification',
-          'pageSeo',
-          'footerDescription',
-          'footerCopyright',
-          'sectionVisibility',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 100
-        && data.heroHeading is string && data.heroHeading.size() >= 2 && data.heroHeading.size() <= 140
-        && data.heroPortraitUrl is string && data.heroPortraitUrl.size() >= 1 && data.heroPortraitUrl.size() <= 700000
-        && data.aboutParagraphs is list
-        && data.aboutParagraphs.size() >= 1
-        && data.aboutParagraphs.size() <= 10
-        && data.aboutParagraphs[0] is string
-        && data.aboutParagraphs[0].size() <= 1200
-        && data.aboutExperience is list
-        && data.aboutExperience.size() <= 10
-        && (data.aboutExperience.size() == 0 || (data.aboutExperience[0] is map && data.aboutExperience[0].keys().hasOnly(['role', 'organization', 'period', 'summary'])))
-        && data.aboutWorkspaceUrl is string && data.aboutWorkspaceUrl.size() >= 1 && data.aboutWorkspaceUrl.size() <= 700000
-        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 140
-        && data.businessWebsiteUrl is string && data.businessWebsiteUrl.size() >= 8 && data.businessWebsiteUrl.size() <= 300
-        && data.businessLogoUrl is string && data.businessLogoUrl.size() <= 700000
-        && data.businessShowcaseUrl is string && data.businessShowcaseUrl.size() >= 1 && data.businessShowcaseUrl.size() <= 700000
-        && data.businessServices is list
-        && data.businessServices.size() <= 12
-        && (data.businessServices.size() == 0 || (data.businessServices[0] is map && data.businessServices[0].keys().hasOnly(['title', 'description'])))
-        && data.publicEmail is string && data.publicEmail.size() <= 160 && data.publicEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && data.customSocialLinks is list
-        && data.customSocialLinks.size() <= 8
-        && (data.customSocialLinks.size() == 0 || (data.customSocialLinks[0] is map && data.customSocialLinks[0].keys().hasOnly(['label', 'url'])))
-        && data.welcomeEnabled is bool
-        && (data.welcomeDurationMs is int || data.welcomeDurationMs is float)
-        && data.welcomeDurationMs >= 2000
-        && data.welcomeDurationMs <= 6000
-        && data.welcomeBgColor is string && data.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
-        && data.welcomeStyle in ['cinematic', 'editorial', 'minimal']
-        && data.seoTitle is string && data.seoTitle.size() >= 2 && data.seoTitle.size() <= 160
-        && data.seoDescription is string && data.seoDescription.size() >= 10 && data.seoDescription.size() <= 320
-        && data.seoOgImageUrl is string && data.seoOgImageUrl.size() <= 700000
-        && data.seoFaviconUrl is string && data.seoFaviconUrl.size() <= 700000
-        && data.siteBaseUrl is string && data.siteBaseUrl.size() <= 300
-        && data.canonicalUrl is string && data.canonicalUrl.size() <= 300
-        && data.googleSiteVerification is string && data.googleSiteVerification.size() <= 200
+      // Exact 57-field schema: size() == 57 combined with validating all 57 distinct keys prevents shadow fields
+      return data.size() == 57
+        && isValidSiteConfigScalarsA(data)
+        && isValidSiteConfigScalarsB(data)
+        && isValidParaList(data.aboutParagraphs)
+        && isValidExpList(data.aboutExperience)
+        && isValidSvcList(data.businessServices)
+        && isValidSocList(data.customSocialLinks)
         && isValidPageSeoMap(data.pageSeo)
-        && data.footerCopyright is string && data.footerCopyright.size() >= 2 && data.footerCopyright.size() <= 160
         && isValidSectionVisibility(data.sectionVisibility)
         && data.updatedByUid == request.auth.uid
         && data.updatedAt == request.time;
@@ -339,9 +366,9 @@ service cloud.firestore {
         && (!('storagePath' in data.keys()) || isValidString(data.storagePath, 0, 400))
         && isValidString(data.mimeType, 1, 80)
         && (data.width is int || data.width is float)
-        && data.width >= 0
+        && data.width >= 0 && data.width <= 20000
         && (data.height is int || data.height is float)
-        && data.height >= 0
+        && data.height >= 0 && data.height <= 20000
         && (data.sizeBytes is int || data.sizeBytes is float)
         && data.sizeBytes >= 0
         && data.sizeBytes <= 10485760
@@ -356,6 +383,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['label', 'snapshot', 'createdByUid', 'createdAt'])
         && isValidString(data.label, 1, 140)
         && data.snapshot is map
+        && data.snapshot.size() <= 60
         && data.snapshot.keys().hasAll(['brandName', 'heroHeading', 'tagline', 'publicEmail'])
         && isValidString(data.createdByUid, 1, 128)
         && data.createdByUid == request.auth.uid
@@ -402,75 +430,14 @@ service cloud.firestore {
 
     // Site configuration ('public' readable by visitors, 'draft' admin-only)
     match /siteConfig/{docId} {
-      allow get: if isValidId(docId) && (docId == 'public' || (docId == 'draft' && isAdmin()));
+      allow get: if docId == 'public' || (docId == 'draft' && isAdmin());
       allow list: if false;
       allow create: if isAdmin()
-        && isValidId(docId)
         && docId in ['public', 'draft']
         && isValidSiteConfig(incoming());
       allow update: if isAdmin()
-        && isValidId(docId)
         && docId in ['public', 'draft']
-        && isValidSiteConfig(incoming())
-        && incoming().diff(existing()).changedKeys().hasOnly([
-          'brandName',
-          'heroHeading',
-          'tagline',
-          'profession',
-          'location',
-          'heroDescription',
-          'heroPortraitUrl',
-          'heroPortraitAlt',
-          'heroPrimaryCtaLabel',
-          'heroPrimaryCtaUrl',
-          'heroSecondaryCtaLabel',
-          'heroSecondaryCtaUrl',
-          'aboutHeading',
-          'aboutParagraphs',
-          'aboutExperience',
-          'aboutWorkspaceUrl',
-          'aboutWorkspaceAlt',
-          'businessHeading',
-          'businessName',
-          'businessCountry',
-          'businessState',
-          'businessRegistration',
-          'businessIndustry',
-          'businessDescription',
-          'businessWebsiteUrl',
-          'businessLogoUrl',
-          'businessShowcaseUrl',
-          'businessShowcaseAlt',
-          'businessServices',
-          'connectHeading',
-          'connectDescription',
-          'publicEmail',
-          'tiktokUrl',
-          'instagramUrl',
-          'linkedinUrl',
-          'facebookUrl',
-          'customSocialLinks',
-          'welcomeEnabled',
-          'welcomeName',
-          'welcomeTagline',
-          'welcomeDurationMs',
-          'welcomeBgColor',
-          'welcomeStyle',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'seoOgImageUrl',
-          'seoFaviconUrl',
-          'siteBaseUrl',
-          'canonicalUrl',
-          'googleSiteVerification',
-          'pageSeo',
-          'footerDescription',
-          'footerCopyright',
-          'sectionVisibility',
-          'updatedByUid',
-          'updatedAt'
-        ]);
+        && isValidSiteConfig(incoming());
       allow delete: if false;
     }
 

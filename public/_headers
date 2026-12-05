@@ -4,6 +4,36 @@
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 
+/about
+  Cache-Control: public, max-age=0, must-revalidate
+
+/journey
+  Cache-Control: public, max-age=0, must-revalidate
+
+/business
+  Cache-Control: public, max-age=0, must-revalidate
+
+/experience
+  Cache-Control: public, max-age=0, must-revalidate
+
+/contact
+  Cache-Control: public, max-age=0, must-revalidate
+
+/blog
+  Cache-Control: public, max-age=0, must-revalidate
+
+/blog/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/favicon*
+  Cache-Control: public, max-age=3600, must-revalidate
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=3600, must-revalidate
+
 /admin
   X-Robots-Tag: noindex, nofollow, noarchive
   Cache-Control: no-store
