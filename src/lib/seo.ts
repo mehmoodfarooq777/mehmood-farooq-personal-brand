@@ -228,6 +228,7 @@ export function buildStructuredDataGraph(
     description: pageDescription,
     isPartOf: { '@id': websiteId },
     about: { '@id': personId },
+    mainEntity: { '@id': personId },
     breadcrumb: { '@id': `${canonicalUrl}#breadcrumb` },
   };
 
