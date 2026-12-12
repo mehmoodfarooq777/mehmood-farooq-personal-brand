@@ -69,8 +69,14 @@ export default function App() {
   const [currentPath, setCurrentPath] = useState<string>(() =>
     normalizePath(window.location.pathname)
   );
-  const { content, journeyStages, principles, blogPosts, loading } =
-    useSiteContent();
+  const {
+    content,
+    journeyStages,
+    principles,
+    blogPosts,
+    loading,
+    portraitReady,
+  } = useSiteContent();
   const [showWelcome, setShowWelcome] = useState<boolean>(() =>
     shouldShowInitialWelcome(content.welcomeEnabled)
   );
@@ -121,7 +127,7 @@ export default function App() {
         <AboutPage
           content={content}
           principles={principles}
-          isConfigLoading={loading}
+          isConfigLoading={!portraitReady}
           onNavigate={navigateTo}
         />
       );
@@ -176,7 +182,7 @@ export default function App() {
       <>
         <HeroSection
           content={content}
-          isConfigLoading={loading}
+          isConfigLoading={!portraitReady}
           onNavigate={navigateTo}
         />
         {content.sectionVisibility.about && (

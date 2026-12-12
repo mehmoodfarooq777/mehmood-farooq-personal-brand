@@ -212,7 +212,7 @@ export const SITE_CONFIG = {
 
   images: {
     heroPortrait: {
-      src: '/src/assets/images/hero_executive_portrait_1795727162039.jpg',
+      src: '/src/assets/images/mehmood_farooq_portrait.webp',
       alt: 'Mehmood Farooq – Entrepreneur and Business Owner, Founder of TITAN ROUTE DISPATCH (TRD) LLC',
     },
     aboutWorkspace: {
@@ -632,7 +632,7 @@ export const DEFAULT_LIVE_CONTENT: LiveSiteContent = {
     'Discover Mehmood Farooq, an entrepreneur and founder of TITAN ROUTE DISPATCH (TRD) LLC, a US-based trucking and logistics company registered in Wyoming.',
   seoKeywords:
     'Mehmood Farooq, Mehmood Farooq Entrepreneur, Mehmood Farooq Business Owner, Mehmood Farooq TRD, Titan Route Dispatch LLC, Mehmood Farooq Logistics, TITAN ROUTE DISPATCH (TRD) LLC',
-  seoOgImageUrl: SITE_CONFIG.images.heroPortrait.src,
+  seoOgImageUrl: '/mehmood-farooq-portrait.webp',
   seoFaviconUrl: '',
   siteBaseUrl: '',
   canonicalUrl: '',
@@ -683,7 +683,10 @@ function normalizePageSeo(rawPageSeo: unknown): PageSeoMap {
       canonicalUrl:
         typeof incoming.canonicalUrl === 'string' ? incoming.canonicalUrl : '',
       ogImageUrl:
-        typeof incoming.ogImageUrl === 'string' ? incoming.ogImageUrl : '',
+        typeof incoming.ogImageUrl === 'string' &&
+        !isObsoletePortraitUrl(incoming.ogImageUrl)
+          ? incoming.ogImageUrl
+          : '',
     };
   }
   return result;
@@ -780,9 +783,23 @@ export function normalizeSiteConfig(
       ? '/contact'
       : merged.heroSecondaryCtaUrl;
 
+  const resolvedPortraitUrl =
+    typeof merged.heroPortraitUrl === 'string' &&
+    merged.heroPortraitUrl.trim() &&
+    !isObsoletePortraitUrl(merged.heroPortraitUrl)
+      ? merged.heroPortraitUrl
+      : DEFAULT_LIVE_CONTENT.heroPortraitUrl;
+
+  const resolvedSeoOgImageUrl =
+    typeof merged.seoOgImageUrl === 'string' &&
+    !isObsoletePortraitUrl(merged.seoOgImageUrl)
+      ? merged.seoOgImageUrl
+      : DEFAULT_LIVE_CONTENT.seoOgImageUrl;
+
   return {
     ...merged,
     heroHeading: resolvedHeroHeading,
+    heroPortraitUrl: resolvedPortraitUrl,
     heroPortraitAlt:
       typeof raw.heroPortraitAlt === 'string' && raw.heroPortraitAlt.trim()
         ? raw.heroPortraitAlt
@@ -811,6 +828,7 @@ export function normalizeSiteConfig(
       merged.seoKeywords,
       DEFAULT_LIVE_CONTENT.seoKeywords
     ),
+    seoOgImageUrl: resolvedSeoOgImageUrl,
     siteBaseUrl: typeof raw.siteBaseUrl === 'string' ? raw.siteBaseUrl : '',
     canonicalUrl: typeof raw.canonicalUrl === 'string' ? raw.canonicalUrl : '',
     googleSiteVerification:
@@ -839,7 +857,7 @@ export function normalizeSiteConfig(
   };
 }
 
-export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_REGEX = /^[^\s@]{1,64}@[^\s@]{1,64}\.[^\s@]{2,30}$/;
 export const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
 export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -854,6 +872,12 @@ export function slugifyTitle(value: string): string {
 
 export function clampString(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
+}
+
+export const OBSOLETE_PORTRAIT_MARKER = 'hero_executive_portrait_1795727162039';
+
+export function isObsoletePortraitUrl(url: unknown): boolean {
+  return typeof url === 'string' && url.includes(OBSOLETE_PORTRAIT_MARKER);
 }
 
 export function sanitizeHref(url: string): string {

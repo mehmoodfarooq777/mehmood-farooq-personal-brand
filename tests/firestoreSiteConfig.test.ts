@@ -8,8 +8,10 @@ import {
 } from '../src/data/siteConfig.ts';
 import {
   buildValidatedPlainSnapshot,
+  collectAllSiteConfigRuleViolations,
   findSiteConfigRuleViolation,
   SITE_CONFIG_ALLOWED_KEYS,
+  summarizeSiteConfigDiagnostics,
   validateContentBeforeSave,
 } from '../src/lib/siteConfigValidation.ts';
 
@@ -85,7 +87,7 @@ function assertMatchesFirestoreSiteConfigRules(
   }
   assert.ok(typeof payload.connectHeading === 'string' && payload.connectHeading.length >= 2 && payload.connectHeading.length <= 140);
   assert.ok(typeof payload.connectDescription === 'string' && payload.connectDescription.length >= 10 && payload.connectDescription.length <= 500);
-  assert.match(String(payload.publicEmail), /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+  assert.match(String(payload.publicEmail), /^[^\s@]{1,64}@[^\s@]{1,64}\.[^\s@]{2,30}$/);
   assert.ok(typeof payload.tiktokUrl === 'string' && payload.tiktokUrl.length >= 8 && payload.tiktokUrl.length <= 300);
   assert.ok(typeof payload.instagramUrl === 'string' && payload.instagramUrl.length >= 8 && payload.instagramUrl.length <= 300);
   assert.ok(typeof payload.linkedinUrl === 'string' && payload.linkedinUrl.length >= 8 && payload.linkedinUrl.length <= 300);
@@ -152,7 +154,8 @@ function assertMatchesFirestoreSiteConfigRules(
 
 test('firestore.rules restricts admin access exclusively to verified mehmoodfarooq789@gmail.com', () => {
   const rules = readProjectFile('firestore.rules');
-  assert.ok(rules.includes('request.auth.token.email_verified == true'));
+  assert.ok(rules.includes('t.email_verified == true'));
+  assert.ok(rules.includes('isAdminToken(request.auth.token)'));
   assert.ok(rules.includes("mehmoodfarooq789@gmail.com"));
   assert.ok(!rules.includes('info@trdispatch.us'));
   assert.ok(
@@ -236,7 +239,7 @@ test('firestore.rules siteConfig validates all 57 exact keys, nested pageSeo, an
     'updatedAt',
   ].sort();
 
-  const start = rules.indexOf('function isValidSiteConfigScalarsA');
+  const start = rules.indexOf('function isValidSiteConfigScalars(');
   const end = rules.indexOf('function isValidJourneyStage');
   assert.ok(start !== -1 && end > start);
   const siteConfigBlock = rules.slice(start, end);
@@ -271,11 +274,11 @@ test('firestore.rules siteConfig validates all 57 exact keys, nested pageSeo, an
   );
   assert.match(
     rules,
-    /match \/siteConfig\/\{docId\}[\s\S]*allow create: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(incoming\(\)\)/
+    /match \/siteConfig\/\{docId\}[\s\S]*allow create: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(request\.resource\.data\)/
   );
   assert.match(
     rules,
-    /match \/siteConfig\/\{docId\}[\s\S]*allow update: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(incoming\(\)\)/
+    /match \/siteConfig\/\{docId\}[\s\S]*allow update: if isAdmin\(\)[\s\S]*docId in \['public', 'draft'\][\s\S]*isValidSiteConfig\(request\.resource\.data\)/
   );
   assert.match(rules, /match \/siteConfig\/\{docId\}[\s\S]*allow delete: if false;/);
 
@@ -334,8 +337,8 @@ test('every operation on every Firestore collection evaluates strictly fewer tha
     'VariableSimpleExpressionContext',
   ]);
 
-  const countNode = (node: any, depth = 0): { ops: number; all: number } => {
-    if (!node) return { ops: 0, all: 0 };
+  const countNode = (node: any, depth = 0): { ops: number; all: number; ret: number } => {
+    if (!node) return { ops: 0, all: 0, ret: 0 };
     const cname = node.constructor?.name || '';
     if (cname === 'FunctionCallSimpleExpressionContext') {
       const fnId =
@@ -344,11 +347,13 @@ test('every operation on every Firestore collection evaluates strictly fewer tha
         '';
       let ops = 1;
       let all = 1;
+      let ret = 0;
       for (const c of node.children || []) {
         if (c.constructor?.name === 'ExpressionListContext') {
           const sub = countNode(c, depth);
           ops += sub.ops;
           all += sub.all;
+          ret += sub.ret;
         }
       }
       if (funcs.has(fnId) && depth < 20) {
@@ -357,18 +362,21 @@ test('every operation on every Firestore collection evaluates strictly fewer tha
         const sub = countNode(body, depth + 1);
         ops += sub.ops;
         all += sub.all;
+        ret += sub.ret;
       }
-      return { ops, all };
+      return { ops, all, ret };
     }
 
     let ops = OP_NODES.has(cname) ? 1 : 0;
     let all = OP_NODES.has(cname) || EXTRA_VALUE_NODES.has(cname) ? 1 : 0;
+    let ret = cname === 'ReturnStatementContext' ? 1 : 0;
     for (const c of node.children || []) {
       const sub = countNode(c, depth);
       ops += sub.ops;
       all += sub.all;
+      ret += sub.ret;
     }
-    return { ops, all };
+    return { ops, all, ret };
   };
 
   let checkedOperations = 0;
@@ -383,16 +391,36 @@ test('every operation on every Firestore collection evaluates strictly fewer tha
           .filter((c: any) => c.constructor?.name === 'OperationIdContext')
           .map((c: any) => c.getText());
         const body = (p.children || []).find((c: any) => c.constructor?.name === 'PermissionBodyContext');
-        const { ops, all } = countNode(body);
+        const { ops, all, ret } = countNode(body);
         checkedOperations++;
         assert.ok(
-          ops < 1000 && all < 1000,
-          `${pathDecl} [${opNames.join(',')}] exceeded Firestore 1000-expression cap: CEL_OPS=${ops}, ALL_NODES=${all}`
+          ops < 1000 && all < 1000 && all + ret < 960,
+          `${pathDecl} [${opNames.join(',')}] exceeded safe Firestore expression budget: CEL_OPS=${ops}, ALL_NODES=${all}, ALL+RET=${all + ret}`
         );
       }
     }
   }
   assert.ok(checkedOperations >= 25, `Expected >=25 rules checked, got ${checkedOperations}`);
+
+  const dbMatch = matches.find(
+    (m) =>
+      (m.children?.find((c: any) => c.constructor?.name === 'PathDeclContext')?.getText?.() || '') ===
+      '/databases/{database}/documents'
+  );
+  assert.ok(dbMatch, 'Expected /databases/{database}/documents match block');
+  let rootFunctionCount = 0;
+  for (const stmt of dbMatch.children || []) {
+    if (stmt.constructor?.name !== 'MatchStatementContext') continue;
+    for (const child of stmt.children || []) {
+      if (child.constructor?.name === 'FunctionDeclarationContext') {
+        rootFunctionCount++;
+      }
+    }
+  }
+  assert.ok(
+    rootFunctionCount <= 6,
+    `Database-root scope must stay compact (<=6 functions) to avoid Firebase rules compiler complexity errors; found ${rootFunctionCount}`
+  );
 });
 
 test('findSiteConfigRuleViolation blocks shadow keys, missing keys, invalid nested pageSeo, and invalid array items past index 0', () => {
@@ -505,9 +533,98 @@ test('handlePublishConfirmed attributes CREATE vs UPDATE separately across siteC
   assert.ok(publishFn.includes("currentPath = 'principles';"));
   assert.ok(publishFn.includes('OperationType.CREATE'));
   assert.ok(publishFn.includes('OperationType.UPDATE'));
+  assert.ok(publishFn.includes('await setDoc(draftRef, payload);'));
+  assert.ok(publishFn.includes('await setDoc(publicRef, payload);'));
+  assert.doesNotMatch(publishFn, /merge\s*:\s*true/);
+  assert.doesNotMatch(publishFn, /updateDoc\(/);
   assert.ok(
     publishFn.includes('reportAndFormatFirestoreError(err, currentOp, currentPath)')
   );
+});
+
+test('handleSaveDraft and repeated handlePublishConfirmed produce identical 57-key full-document payloads accepted by rules', () => {
+  const uid = '3T60f9lm9xZtHzEkYxOSUwrYKLa2';
+  const draftPayload: Record<string, unknown> = {
+    ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+    updatedByUid: uid,
+    updatedAt: 'SERVER_TIMESTAMP',
+  };
+  assert.equal(Object.keys(draftPayload).length, 57);
+  assert.equal(findSiteConfigRuleViolation(draftPayload, uid), null);
+  assertMatchesFirestoreSiteConfigRules(draftPayload, uid);
+
+  // Repeated publish after an edit must keep the exact 57-key schema with valid updatedByUid & updatedAt
+  const editedContent = {
+    ...DEFAULT_LIVE_CONTENT,
+    brandName: 'Mehmood Farooq',
+    tagline: 'Scaling Cross-Border Freight Operations.',
+    aboutParagraphs: [
+      ...DEFAULT_LIVE_CONTENT.aboutParagraphs,
+      'Fourth verified bio paragraph for repeated publish test.',
+    ],
+  };
+  const repeatPublishPayload: Record<string, unknown> = {
+    ...buildValidatedPlainSnapshot(editedContent),
+    updatedByUid: uid,
+    updatedAt: 'SERVER_TIMESTAMP',
+  };
+  assert.equal(Object.keys(repeatPublishPayload).length, 57);
+  assert.equal(findSiteConfigRuleViolation(repeatPublishPayload, uid), null);
+  assertMatchesFirestoreSiteConfigRules(repeatPublishPayload, uid);
+});
+
+test('summarizeSiteConfigDiagnostics identifies failing conditions without leaking emails, UIDs, or tokens', () => {
+  const uid = '3T60f9lm9xZtHzEkYxOSUwrYKLa2';
+  const badPayload: Record<string, unknown> = {
+    ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+    brandName: 'X',
+    publicEmail: 'mehmoodfarooq789@gmail.com',
+    heroHeading: 'SecretDraftHeading',
+    updatedByUid: uid,
+    updatedAt: 'SERVER_TIMESTAMP',
+    shadowInjectedKey: 'secret-token-value',
+  };
+  const summary = summarizeSiteConfigDiagnostics(
+    badPayload,
+    uid,
+    'update',
+    'siteConfig/draft'
+  );
+  assert.equal(summary.operation, 'update');
+  assert.equal(summary.path, 'siteConfig/draft');
+  assert.equal(summary.keyCount, 58);
+  assert.deepEqual(summary.unexpectedKeys, ['shadowInjectedKey']);
+  assert.equal(summary.uidMatched, true);
+  assert.equal(summary.hasUpdatedAtValue, true);
+  assert.ok(
+    summary.failingConditions.some((msg) => msg.includes('brandName'))
+  );
+  assert.ok(
+    summary.failingConditions.some((msg) => msg.includes('shadowInjectedKey'))
+  );
+
+  const serialized = JSON.stringify(summary);
+  assert.equal(serialized.includes('mehmoodfarooq789@gmail.com'), false);
+  assert.equal(serialized.includes(uid), false);
+  assert.equal(serialized.includes('SecretDraftHeading'), false);
+  assert.equal(serialized.includes('secret-token-value'), false);
+
+  const validSummary = summarizeSiteConfigDiagnostics(
+    {
+      ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+      updatedByUid: uid,
+      updatedAt: 'SERVER_TIMESTAMP',
+    },
+    uid,
+    'update',
+    'siteConfig/draft'
+  );
+  assert.deepEqual(validSummary.failingConditions, []);
+  assert.equal(collectAllSiteConfigRuleViolations({
+    ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+    updatedByUid: uid,
+    updatedAt: null,
+  }, uid).length > 0, true);
 });
 
 test('Authorized admin email remains mehmoodfarooq789@gmail.com in src/lib/firebase.ts', () => {
@@ -515,5 +632,95 @@ test('Authorized admin email remains mehmoodfarooq789@gmail.com in src/lib/fireb
   assert.ok(
     firebaseSrc.includes("AUTHORIZED_ADMIN_EMAIL = 'mehmoodfarooq789@gmail.com'")
   );
+});
+
+test('normalizeSiteConfig and buildValidatedPlainSnapshot scrub obsolete portrait URLs and malformed arrays safely', () => {
+  const obsoletePath = '/src/assets/images/hero_executive_portrait_1795727162039.jpg';
+  const normalized = normalizeSiteConfig({
+    heroPortraitUrl: obsoletePath,
+    seoOgImageUrl: obsoletePath,
+    pageSeo: {
+      about: { ogImageUrl: obsoletePath },
+    },
+  });
+
+  assert.equal(normalized.heroPortraitUrl, DEFAULT_LIVE_CONTENT.heroPortraitUrl);
+  assert.equal(normalized.seoOgImageUrl, DEFAULT_LIVE_CONTENT.seoOgImageUrl);
+  assert.equal(normalized.pageSeo.about.ogImageUrl, '');
+
+  const snapshot = buildValidatedPlainSnapshot({
+    ...DEFAULT_LIVE_CONTENT,
+    heroPortraitUrl: obsoletePath,
+    seoOgImageUrl: obsoletePath,
+    pageSeo: {
+      ...DEFAULT_LIVE_CONTENT.pageSeo,
+      blog: {
+        ...DEFAULT_LIVE_CONTENT.pageSeo.blog,
+        ogImageUrl: obsoletePath,
+      },
+    },
+    aboutExperience: [
+      {} as any,
+      { role: 'Founder', organization: 'TRD LLC', period: '2024', summary: 'Active role' },
+    ],
+    businessServices: [
+      {} as any,
+      { title: 'Dispatch', description: 'Carrier freight support' },
+    ],
+    customSocialLinks: [
+      {} as any,
+      { label: 'X', url: 'https://x.com/mehmood' },
+    ],
+  });
+
+  assert.equal(snapshot.heroPortraitUrl, DEFAULT_LIVE_CONTENT.heroPortraitUrl);
+  assert.equal(snapshot.seoOgImageUrl, DEFAULT_LIVE_CONTENT.seoOgImageUrl);
+  assert.equal(snapshot.pageSeo.blog.ogImageUrl, '');
+  assert.equal(snapshot.aboutExperience.length, 1);
+  assert.equal(snapshot.businessServices.length, 1);
+  assert.equal(snapshot.customSocialLinks.length, 1);
+});
+
+test('collectAllSiteConfigRuleViolations enforces tightened email regex bounds matching firestore.rules', () => {
+  const basePayload: Record<string, unknown> = {
+    ...buildValidatedPlainSnapshot(DEFAULT_LIVE_CONTENT),
+    updatedByUid: '3T60f9lm9xZtHzEkYxOSUwrYKLa2',
+    updatedAt: 'SERVER_TIMESTAMP',
+  };
+
+  assert.match(
+    findSiteConfigRuleViolation(
+      { ...basePayload, publicEmail: `${'a'.repeat(65)}@trdispatch.us` },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ) || '',
+    /publicEmail/
+  );
+  assert.match(
+    findSiteConfigRuleViolation(
+      { ...basePayload, publicEmail: 'info@trdispatch.x' },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ) || '',
+    /publicEmail/
+  );
+  assert.equal(
+    findSiteConfigRuleViolation(
+      { ...basePayload, publicEmail: 'info@trdispatch.us' },
+      '3T60f9lm9xZtHzEkYxOSUwrYKLa2'
+    ),
+    null
+  );
+});
+
+test('AdminDashboard initializes default portrait as WebP and validates blog post lengths before Firestore write', () => {
+  const dashboardSrc = readProjectFile('src/components/AdminDashboard.tsx');
+  assert.ok(dashboardSrc.includes("id: 'default_hero_portrait'"));
+  assert.match(
+    dashboardSrc,
+    /id:\s*'default_hero_portrait'[\s\S]*?mimeType:\s*'image\/webp'/
+  );
+  assert.ok(dashboardSrc.includes('Article title must be at least 3 characters.'));
+  assert.ok(dashboardSrc.includes('Article excerpt must be at least 10 characters.'));
+  assert.ok(dashboardSrc.includes('Article content must be at least 20 characters.'));
+  assert.ok(dashboardSrc.includes('Article category must be at least 2 characters.'));
 });
 

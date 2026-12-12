@@ -9,6 +9,16 @@ import {
   stripImageVersion,
 } from '../src/lib/imageVersioning.ts';
 import {
+  DEFAULT_LIVE_CONTENT,
+  OBSOLETE_PORTRAIT_MARKER,
+  SITE_CONFIG,
+} from '../src/data/siteConfig.ts';
+import {
+  PORTRAIT_CACHE_KEY,
+  readCachedPortraitPrefs,
+  writeCachedPortraitPrefs,
+} from '../src/lib/portraitCache.ts';
+import {
   extractFirestoreTimestampMs,
   shouldAcceptSiteConfigSnapshot,
 } from '../src/lib/siteConfigSnapshot.ts';
@@ -177,4 +187,71 @@ test('public/_headers configures must-revalidate for public pages while keeping 
   assert.match(headersFile, /^\/\n[\s\S]*Cache-Control: public, max-age=0, must-revalidate/m);
   assert.match(headersFile, /^\/assets\/\*\n[\s\S]*Cache-Control: public, max-age=31536000, immutable/m);
   assert.match(headersFile, /^\/admin\n[\s\S]*Cache-Control: no-store/m);
+});
+
+test('replacement WebP portrait assets exist with valid RIFF/WEBP headers and no active source references remain', () => {
+  for (const relPath of [
+    'src/assets/images/mehmood_farooq_portrait.webp',
+    'public/mehmood-farooq-portrait.webp',
+  ]) {
+    const buf = fs.readFileSync(path.resolve(process.cwd(), relPath));
+    assert.ok(buf.length > 5000, `${relPath} unexpectedly small (${buf.length} bytes)`);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF', `${relPath} missing RIFF header`);
+    assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP', `${relPath} missing WEBP signature`);
+  }
+
+  assert.equal(SITE_CONFIG.images.heroPortrait.src, '/src/assets/images/mehmood_farooq_portrait.webp');
+  assert.equal(DEFAULT_LIVE_CONTENT.heroPortraitUrl, '/src/assets/images/mehmood_farooq_portrait.webp');
+  assert.equal(DEFAULT_LIVE_CONTENT.seoOgImageUrl, '/mehmood-farooq-portrait.webp');
+
+  const indexHtml = readProjectFile('index.html');
+  assert.equal(indexHtml.includes(OBSOLETE_PORTRAIT_MARKER), false);
+  assert.ok(indexHtml.includes('/mehmood-farooq-portrait.webp'));
+});
+
+test('portraitCache rejects obsolete/empty URLs and hydrates valid live portraits cleanly', () => {
+  const store = new Map<string, string>();
+  const mockStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+    removeItem: (k) => {
+      store.delete(k);
+    },
+  };
+
+  // Seed stale obsolete portrait entry
+  store.set(
+    PORTRAIT_CACHE_KEY,
+    JSON.stringify({
+      heroPortraitUrl: `/src/assets/images/${OBSOLETE_PORTRAIT_MARKER}.jpg`,
+      heroPortraitAlt: 'Old alt',
+    })
+  );
+  assert.deepEqual(readCachedPortraitPrefs(mockStorage), {});
+
+  // Writing an obsolete portrait deletes the cache key
+  writeCachedPortraitPrefs(
+    {
+      heroPortraitUrl: `/src/assets/images/${OBSOLETE_PORTRAIT_MARKER}.jpg`,
+      heroPortraitAlt: 'Old alt',
+    },
+    mockStorage
+  );
+  assert.equal(store.has(PORTRAIT_CACHE_KEY), false);
+
+  // Writing a valid new portrait persists and hydrates cleanly
+  const validUrl = 'data:image/webp;base64,UklGRkY=';
+  writeCachedPortraitPrefs(
+    {
+      heroPortraitUrl: validUrl,
+      heroPortraitAlt: 'Updated Portrait',
+    },
+    mockStorage
+  );
+  assert.deepEqual(readCachedPortraitPrefs(mockStorage), {
+    heroPortraitUrl: validUrl,
+    heroPortraitAlt: 'Updated Portrait',
+  });
 });

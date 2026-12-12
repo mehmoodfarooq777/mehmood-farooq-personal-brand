@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Shared Hardened Primitives
+    // Shared Hardened Primitives (scoped minimally at database root)
     // -------------------------------------------------------------------------
     function incoming() {
       return request.resource.data;
@@ -18,431 +18,222 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isAdmin() {
-      return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'mehmoodfarooq789@gmail.com';
+    function isAdminToken(t) {
+      return t.email_verified == true
+        && t.email.lower() == 'mehmoodfarooq789@gmail.com';
     }
 
-    function isValidEmail(email) {
-      return email is string
-        && email.size() >= 5
-        && email.size() <= 160
-        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    function isAdmin() {
+      return request.auth != null && isAdminToken(request.auth.token);
     }
 
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isValidSectionVisibility(vis) {
-      return vis is map
-        && vis.size() == 5
-        && vis.about is bool
-        && vis.journey is bool
-        && vis.business is bool
-        && vis.principles is bool
-        && vis.connect is bool;
-    }
-
-    function isValidSeoEntry(e) {
-      return e is map
-        && e.size() == 5
-        && e.title.matches('(?s)^.{0,160}$')
-        && e.description.matches('(?s)^.{0,320}$')
-        && e.keywords.matches('(?s)^.{0,400}$')
-        && e.canonicalUrl.matches('(?s)^.{0,300}$')
-        && e.ogImageUrl is string && e.ogImageUrl.size() <= 700000;
-    }
-
-    function isValidPageSeoMap(p) {
-      return p is map
-        && p.size() == 6
-        && isValidSeoEntry(p.about)
-        && isValidSeoEntry(p.journey)
-        && isValidSeoEntry(p.business)
-        && isValidSeoEntry(p.experience)
-        && isValidSeoEntry(p.contact)
-        && isValidSeoEntry(p.blog);
-    }
-
-    function isValidExpItem(e) {
-      return e is map
-        && e.size() == 4
-        && e.role.matches('(?s)^.{0,100}$')
-        && e.organization.matches('(?s)^.{0,100}$')
-        && e.period.matches('(?s)^.{0,50}$')
-        && e.summary.matches('(?s)^.{0,300}$');
-    }
-
-    function isValidServiceItem(s) {
-      return s is map
-        && s.size() == 2
-        && s.title.matches('(?s)^.{0,100}$')
-        && s.description.matches('(?s)^.{0,300}$');
-    }
-
-    function isValidSocialItem(l) {
-      return l is map
-        && l.size() == 2
-        && l.label.matches('(?s)^.{0,60}$')
-        && l.url.matches('(?s)^.{0,300}$');
-    }
-
-    function isValidParaList(a) {
-      return a is list && a.size() >= 1 && a.size() <= 4
-        && a[0] is string && a[0].size() >= 1 && a[0].size() <= 1200
-        && (a.size() <= 1 || (a[1] is string && a[1].size() <= 1200))
-        && (a.size() <= 2 || (a[2] is string && a[2].size() <= 1200))
-        && (a.size() <= 3 || (a[3] is string && a[3].size() <= 1200));
-    }
-
-    function isValidExpList(a) {
-      return a is list && a.size() <= 3
-        && (a.size() <= 0 || isValidExpItem(a[0]))
-        && (a.size() <= 1 || isValidExpItem(a[1]))
-        && (a.size() <= 2 || isValidExpItem(a[2]));
-    }
-
-    function isValidSvcList(a) {
-      return a is list && a.size() <= 3
-        && (a.size() <= 0 || isValidServiceItem(a[0]))
-        && (a.size() <= 1 || isValidServiceItem(a[1]))
-        && (a.size() <= 2 || isValidServiceItem(a[2]));
-    }
-
-    function isValidSocList(a) {
-      return a is list && a.size() <= 2
-        && (a.size() <= 0 || isValidSocialItem(a[0]))
-        && (a.size() <= 1 || isValidSocialItem(a[1]));
-    }
-
-    function isValidSiteConfigScalarsA(d) {
-      return d.brandName.matches('(?s)^.{2,100}$')
-        && d.heroHeading.matches('(?s)^.{2,140}$')
-        && d.tagline.matches('(?s)^.{2,140}$')
-        && d.profession.matches('(?s)^.{2,160}$')
-        && d.location.matches('(?s)^.{2,80}$')
-        && d.heroDescription.matches('(?s)^.{10,500}$')
-        && d.heroPortraitUrl is string && d.heroPortraitUrl != '' && d.heroPortraitUrl.size() <= 700000
-        && d.heroPortraitAlt.matches('(?s)^.{0,240}$')
-        && d.heroPrimaryCtaLabel.matches('(?s)^.{1,60}$')
-        && d.heroPrimaryCtaUrl.matches('(?s)^.{1,300}$')
-        && d.heroSecondaryCtaLabel.matches('(?s)^.{1,60}$')
-        && d.heroSecondaryCtaUrl.matches('(?s)^.{1,300}$')
-        && d.aboutHeading.matches('(?s)^.{2,140}$')
-        && d.aboutWorkspaceUrl is string && d.aboutWorkspaceUrl != '' && d.aboutWorkspaceUrl.size() <= 700000
-        && d.aboutWorkspaceAlt.matches('(?s)^.{0,240}$')
-        && d.businessHeading.matches('(?s)^.{2,140}$')
-        && d.businessName.matches('(?s)^.{2,140}$')
-        && d.businessCountry.matches('(?s)^.{2,120}$')
-        && d.businessState.matches('(?s)^.{2,120}$')
-        && d.businessRegistration.matches('(?s)^.{2,120}$')
-        && d.businessIndustry.matches('(?s)^.{2,120}$')
-        && d.businessDescription.matches('(?s)^.{10,600}$')
-        && d.businessWebsiteUrl.matches('(?s)^.{8,300}$')
-        && d.businessLogoUrl is string && d.businessLogoUrl.size() <= 700000
-        && d.businessShowcaseUrl is string && d.businessShowcaseUrl != '' && d.businessShowcaseUrl.size() <= 700000
-        && d.businessShowcaseAlt.matches('(?s)^.{0,240}$');
-    }
-
-    function isValidSiteConfigScalarsB(d) {
-      return d.connectHeading.matches('(?s)^.{2,140}$')
-        && d.connectDescription.matches('(?s)^.{10,500}$')
-        && d.publicEmail.size() <= 160 && d.publicEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && d.tiktokUrl.matches('(?s)^.{8,300}$')
-        && d.instagramUrl.matches('(?s)^.{8,300}$')
-        && d.linkedinUrl.matches('(?s)^.{8,300}$')
-        && d.facebookUrl.matches('(?s)^.{8,300}$')
-        && d.welcomeEnabled is bool
-        && d.welcomeName.matches('(?s)^.{2,100}$')
-        && d.welcomeTagline.matches('(?s)^.{2,140}$')
-        && d.welcomeDurationMs is number
-        && d.welcomeDurationMs >= 2000
-        && d.welcomeDurationMs <= 6000
-        && d.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
-        && d.welcomeStyle in ['cinematic', 'editorial', 'minimal']
-        && d.seoTitle.matches('(?s)^.{2,160}$')
-        && d.seoDescription.matches('(?s)^.{10,320}$')
-        && d.seoKeywords.matches('(?s)^.{0,400}$')
-        && d.seoOgImageUrl is string && d.seoOgImageUrl.size() <= 700000
-        && d.seoFaviconUrl is string && d.seoFaviconUrl.size() <= 700000
-        && d.siteBaseUrl.matches('(?s)^.{0,300}$')
-        && d.canonicalUrl.matches('(?s)^.{0,300}$')
-        && d.googleSiteVerification.matches('(?s)^.{0,200}$')
-        && d.footerDescription.matches('(?s)^.{0,300}$')
-        && d.footerCopyright.matches('(?s)^.{2,160}$');
-    }
-
     // -------------------------------------------------------------------------
-    // Validation Blueprints
-    // -------------------------------------------------------------------------
-    function isValidSiteConfig(data) {
-      // Exact 57-field schema: size() == 57 combined with validating all 57 distinct keys prevents shadow fields
-      return data.size() == 57
-        && isValidSiteConfigScalarsA(data)
-        && isValidSiteConfigScalarsB(data)
-        && isValidParaList(data.aboutParagraphs)
-        && isValidExpList(data.aboutExperience)
-        && isValidSvcList(data.businessServices)
-        && isValidSocList(data.customSocialLinks)
-        && isValidPageSeoMap(data.pageSeo)
-        && isValidSectionVisibility(data.sectionVisibility)
-        && data.updatedByUid == request.auth.uid
-        && data.updatedAt == request.time;
-    }
-
-    function isValidJourneyStage(data) {
-      return data.keys().hasAll([
-          'step',
-          'order',
-          'dateLabel',
-          'title',
-          'description',
-          'imageUrl',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'step',
-          'order',
-          'dateLabel',
-          'title',
-          'description',
-          'imageUrl',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && isValidString(data.step, 1, 10)
-        && (data.order is int || data.order is float)
-        && data.order >= 0
-        && data.order <= 1000
-        && isValidString(data.dateLabel, 0, 60)
-        && isValidString(data.title, 2, 100)
-        && isValidString(data.description, 5, 500)
-        && isValidString(data.imageUrl, 0, 700000)
-        && data.isPublished is bool
-        && isValidString(data.updatedByUid, 1, 128)
-        && data.updatedByUid == request.auth.uid
-        && data.updatedAt == request.time;
-    }
-
-    function isValidPrinciple(data) {
-      return data.keys().hasAll([
-          'number',
-          'order',
-          'title',
-          'summary',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'number',
-          'order',
-          'title',
-          'summary',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && isValidString(data.number, 1, 10)
-        && (data.order is int || data.order is float)
-        && data.order >= 0
-        && data.order <= 1000
-        && isValidString(data.title, 2, 100)
-        && isValidString(data.summary, 5, 400)
-        && data.isPublished is bool
-        && isValidString(data.updatedByUid, 1, 128)
-        && data.updatedByUid == request.auth.uid
-        && data.updatedAt == request.time;
-    }
-
-    function isValidBlogPost(data) {
-      return data.keys().hasAll([
-          'slug',
-          'title',
-          'excerpt',
-          'content',
-          'category',
-          'coverImageUrl',
-          'coverImageAlt',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'canonicalUrl',
-          'readTimeMinutes',
-          'publishedDate',
-          'isPublished',
-          'updatedByUid',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'slug',
-          'title',
-          'excerpt',
-          'content',
-          'category',
-          'coverImageUrl',
-          'coverImageAlt',
-          'seoTitle',
-          'seoDescription',
-          'seoKeywords',
-          'canonicalUrl',
-          'readTimeMinutes',
-          'publishedDate',
-          'isPublished',
-          'updatedByUid',
-          'createdAt',
-          'updatedAt'
-        ])
-        && isValidString(data.slug, 2, 140)
-        && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
-        && isValidString(data.title, 3, 160)
-        && isValidString(data.excerpt, 10, 400)
-        && isValidString(data.content, 20, 25000)
-        && isValidString(data.category, 2, 60)
-        && isValidString(data.coverImageUrl, 0, 700000)
-        && isValidString(data.coverImageAlt, 0, 240)
-        && isValidString(data.seoTitle, 0, 160)
-        && isValidString(data.seoDescription, 0, 320)
-        && isValidString(data.seoKeywords, 0, 400)
-        && isValidString(data.canonicalUrl, 0, 300)
-        && (data.readTimeMinutes is int || data.readTimeMinutes is float)
-        && data.readTimeMinutes >= 1
-        && data.readTimeMinutes <= 120
-        && isValidString(data.publishedDate, 4, 40)
-        && data.isPublished is bool
-        && isValidString(data.updatedByUid, 1, 128)
-        && data.updatedByUid == request.auth.uid
-        && data.createdAt is timestamp
-        && data.updatedAt == request.time;
-    }
-
-    function isValidMediaItem(data) {
-      return data.keys().hasAll([
-          'title',
-          'description',
-          'category',
-          'url',
-          'mimeType',
-          'width',
-          'height',
-          'sizeBytes',
-          'uploadedByUid',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'title',
-          'description',
-          'category',
-          'url',
-          'storagePath',
-          'mimeType',
-          'width',
-          'height',
-          'sizeBytes',
-          'uploadedByUid',
-          'createdAt',
-          'updatedAt'
-        ])
-        && isValidString(data.title, 1, 120)
-        && isValidString(data.description, 0, 400)
-        && data.category in ['profile', 'hero', 'about', 'journey', 'business', 'blog', 'seo', 'general']
-        && isValidString(data.url, 1, 700000)
-        && (!('storagePath' in data.keys()) || isValidString(data.storagePath, 0, 400))
-        && isValidString(data.mimeType, 1, 80)
-        && (data.width is int || data.width is float)
-        && data.width >= 0 && data.width <= 20000
-        && (data.height is int || data.height is float)
-        && data.height >= 0 && data.height <= 20000
-        && (data.sizeBytes is int || data.sizeBytes is float)
-        && data.sizeBytes >= 0
-        && data.sizeBytes <= 10485760
-        && isValidString(data.uploadedByUid, 1, 128)
-        && data.uploadedByUid == request.auth.uid
-        && data.createdAt is timestamp
-        && data.updatedAt == request.time;
-    }
-
-    function isValidSiteVersion(data) {
-      return data.keys().hasAll(['label', 'snapshot', 'createdByUid', 'createdAt'])
-        && data.keys().hasOnly(['label', 'snapshot', 'createdByUid', 'createdAt'])
-        && isValidString(data.label, 1, 140)
-        && data.snapshot is map
-        && data.snapshot.size() <= 60
-        && data.snapshot.keys().hasAll(['brandName', 'heroHeading', 'tagline', 'publicEmail'])
-        && isValidString(data.createdByUid, 1, 128)
-        && data.createdByUid == request.auth.uid
-        && data.createdAt == request.time;
-    }
-
-    function isValidInquiry(data) {
-      return data.keys().hasAll([
-          'senderName',
-          'senderEmail',
-          'company',
-          'subject',
-          'message',
-          'status',
-          'adminNotes',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'senderName',
-          'senderEmail',
-          'company',
-          'subject',
-          'message',
-          'status',
-          'adminNotes',
-          'createdAt',
-          'updatedAt'
-        ])
-        && isValidString(data.senderName, 2, 120)
-        && isValidEmail(data.senderEmail)
-        && isValidString(data.company, 0, 140)
-        && isValidString(data.subject, 2, 160)
-        && isValidString(data.message, 10, 2000)
-        && data.status in ['new', 'reviewed', 'archived']
-        && isValidString(data.adminNotes, 0, 1000)
-        && data.createdAt is timestamp
-        && data.updatedAt == request.time;
-    }
-
-    // -------------------------------------------------------------------------
-    // Collection Rules
+    // Collection Rules (validators scoped inside their match blocks)
     // -------------------------------------------------------------------------
 
     // Site configuration ('public' readable by visitors, 'draft' admin-only)
     match /siteConfig/{docId} {
+      function isValidSeoEntry(e) {
+        return e.size() == 5
+          && e.title.matches('(?s)^.{0,160}$')
+          && e.description.matches('(?s)^.{0,320}$')
+          && e.keywords.matches('(?s)^.{0,400}$')
+          && e.canonicalUrl.matches('(?s)^.{0,300}$')
+          && e.ogImageUrl is string && e.ogImageUrl.size() <= 700000;
+      }
+
+      function isValidPageSeoMap(p) {
+        return p.size() == 6
+          && isValidSeoEntry(p.about)
+          && isValidSeoEntry(p.journey)
+          && isValidSeoEntry(p.business)
+          && isValidSeoEntry(p.experience)
+          && isValidSeoEntry(p.contact)
+          && isValidSeoEntry(p.blog);
+      }
+
+      function isValidExpItem(e) {
+        return e.size() == 4
+          && e.role.matches('(?s)^.{0,100}$')
+          && e.organization.matches('(?s)^.{0,100}$')
+          && e.period.matches('(?s)^.{0,50}$')
+          && e.summary.matches('(?s)^.{0,300}$');
+      }
+
+      function isValidServiceItem(s) {
+        return s.size() == 2
+          && s.title.matches('(?s)^.{0,100}$')
+          && s.description.matches('(?s)^.{0,300}$');
+      }
+
+      function isValidSocialItem(l) {
+        return l.size() == 2
+          && l.label.matches('(?s)^.{0,60}$')
+          && l.url.matches('(?s)^.{0,300}$');
+      }
+
+      function isValidParaList(a) {
+        let n = a.size();
+        return a is list && n >= 1 && n <= 4
+          && a[0] is string && a[0] != '' && a[0].size() <= 1200
+          && (n < 2 || a[1] is string && a[1].size() <= 1200)
+          && (n < 3 || a[2] is string && a[2].size() <= 1200)
+          && (n < 4 || a[3] is string && a[3].size() <= 1200);
+      }
+
+      function isValidExpList(a) {
+        let n = a.size();
+        return a is list && n <= 3
+          && (n < 1 || isValidExpItem(a[0]))
+          && (n < 2 || isValidExpItem(a[1]))
+          && (n < 3 || isValidExpItem(a[2]));
+      }
+
+      function isValidSvcList(a) {
+        let n = a.size();
+        return a is list && n <= 3
+          && (n < 1 || isValidServiceItem(a[0]))
+          && (n < 2 || isValidServiceItem(a[1]))
+          && (n < 3 || isValidServiceItem(a[2]));
+      }
+
+      function isValidSocList(a) {
+        let n = a.size();
+        return a is list && n <= 2
+          && (n < 1 || isValidSocialItem(a[0]))
+          && (n < 2 || isValidSocialItem(a[1]));
+      }
+
+      function isValidSiteConfigScalars(d) {
+        return d.brandName.matches('(?s)^.{2,100}$')
+          && d.heroHeading.matches('(?s)^.{2,140}$')
+          && d.tagline.matches('(?s)^.{2,140}$')
+          && d.profession.matches('(?s)^.{2,160}$')
+          && d.location.matches('(?s)^.{2,80}$')
+          && d.heroDescription.matches('(?s)^.{10,500}$')
+          && d.heroPortraitUrl is string && d.heroPortraitUrl != '' && d.heroPortraitUrl.size() <= 700000
+          && d.heroPortraitAlt.matches('(?s)^.{0,240}$')
+          && d.heroPrimaryCtaLabel.matches('(?s)^.{1,60}$')
+          && d.heroPrimaryCtaUrl.matches('(?s)^.{1,300}$')
+          && d.heroSecondaryCtaLabel.matches('(?s)^.{1,60}$')
+          && d.heroSecondaryCtaUrl.matches('(?s)^.{1,300}$')
+          && d.aboutHeading.matches('(?s)^.{2,140}$')
+          && d.aboutWorkspaceUrl is string && d.aboutWorkspaceUrl != '' && d.aboutWorkspaceUrl.size() <= 700000
+          && d.aboutWorkspaceAlt.matches('(?s)^.{0,240}$')
+          && d.businessHeading.matches('(?s)^.{2,140}$')
+          && d.businessName.matches('(?s)^.{2,140}$')
+          && d.businessCountry.matches('(?s)^.{2,120}$')
+          && d.businessState.matches('(?s)^.{2,120}$')
+          && d.businessRegistration.matches('(?s)^.{2,120}$')
+          && d.businessIndustry.matches('(?s)^.{2,120}$')
+          && d.businessDescription.matches('(?s)^.{10,600}$')
+          && d.businessWebsiteUrl.matches('(?s)^.{8,300}$')
+          && d.businessLogoUrl is string && d.businessLogoUrl.size() <= 700000
+          && d.businessShowcaseUrl is string && d.businessShowcaseUrl != '' && d.businessShowcaseUrl.size() <= 700000
+          && d.businessShowcaseAlt.matches('(?s)^.{0,240}$')
+          && d.connectHeading.matches('(?s)^.{2,140}$')
+          && d.connectDescription.matches('(?s)^.{10,500}$')
+          && d.publicEmail.matches('^[^\\s@]{1,64}@[^\\s@]{1,64}\\.[^\\s@]{2,30}$')
+          && d.tiktokUrl.matches('(?s)^.{8,300}$')
+          && d.instagramUrl.matches('(?s)^.{8,300}$')
+          && d.linkedinUrl.matches('(?s)^.{8,300}$')
+          && d.facebookUrl.matches('(?s)^.{8,300}$')
+          && d.welcomeEnabled is bool
+          && d.welcomeName.matches('(?s)^.{2,100}$')
+          && d.welcomeTagline.matches('(?s)^.{2,140}$')
+          && d.welcomeDurationMs >= 2000
+          && d.welcomeDurationMs <= 6000
+          && d.welcomeBgColor.matches('^#[0-9A-Fa-f]{6}$')
+          && d.welcomeStyle.matches('^(cinematic|editorial|minimal)$')
+          && d.seoTitle.matches('(?s)^.{2,160}$')
+          && d.seoDescription.matches('(?s)^.{10,320}$')
+          && d.seoKeywords.matches('(?s)^.{0,400}$')
+          && d.seoOgImageUrl is string && d.seoOgImageUrl.size() <= 700000
+          && d.seoFaviconUrl is string && d.seoFaviconUrl.size() <= 700000
+          && d.siteBaseUrl.matches('(?s)^.{0,300}$')
+          && d.canonicalUrl.matches('(?s)^.{0,300}$')
+          && d.googleSiteVerification.matches('(?s)^.{0,200}$')
+          && d.footerDescription.matches('(?s)^.{0,300}$')
+          && d.footerCopyright.matches('(?s)^.{2,160}$')
+          && d.sectionVisibility.size() == 5
+          && d.sectionVisibility.about is bool
+          && d.sectionVisibility.journey is bool
+          && d.sectionVisibility.business is bool
+          && d.sectionVisibility.principles is bool
+          && d.sectionVisibility.connect is bool;
+      }
+
+      function isValidSiteConfig(data) {
+        // Exact 57-field schema: size() == 57 combined with validating all 57 distinct keys prevents shadow fields
+        return data.size() == 57
+          && isValidSiteConfigScalars(data)
+          && isValidParaList(data.aboutParagraphs)
+          && isValidExpList(data.aboutExperience)
+          && isValidSvcList(data.businessServices)
+          && isValidSocList(data.customSocialLinks)
+          && isValidPageSeoMap(data.pageSeo)
+          && data.updatedByUid == request.auth.uid
+          && data.updatedAt == request.time;
+      }
+
       allow get: if docId == 'public' || (docId == 'draft' && isAdmin());
       allow list: if false;
       allow create: if isAdmin()
         && docId in ['public', 'draft']
-        && isValidSiteConfig(incoming());
+        && isValidSiteConfig(request.resource.data);
       allow update: if isAdmin()
         && docId in ['public', 'draft']
-        && isValidSiteConfig(incoming());
+        && isValidSiteConfig(request.resource.data);
       allow delete: if false;
     }
 
     // Journey timeline stages
     match /journeyStages/{stageId} {
+      function isValidJourneyStage(data) {
+        return data.keys().hasAll([
+            'step',
+            'order',
+            'dateLabel',
+            'title',
+            'description',
+            'imageUrl',
+            'isPublished',
+            'updatedByUid',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'step',
+            'order',
+            'dateLabel',
+            'title',
+            'description',
+            'imageUrl',
+            'isPublished',
+            'updatedByUid',
+            'updatedAt'
+          ])
+          && isValidString(data.step, 1, 10)
+          && (data.order is int || data.order is float)
+          && data.order >= 0
+          && data.order <= 1000
+          && isValidString(data.dateLabel, 0, 60)
+          && isValidString(data.title, 2, 100)
+          && isValidString(data.description, 5, 500)
+          && isValidString(data.imageUrl, 0, 700000)
+          && data.isPublished is bool
+          && isValidString(data.updatedByUid, 1, 128)
+          && data.updatedByUid == request.auth.uid
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isValidId(stageId) && (existing().isPublished == true || isAdmin());
       allow list: if existing().isPublished == true || isAdmin();
       allow create: if isAdmin()
@@ -451,18 +242,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(stageId)
         && isValidJourneyStage(incoming())
-        && incoming().diff(existing()).addedKeys().hasOnly([
-          'step',
-          'order',
-          'dateLabel',
-          'title',
-          'description',
-          'imageUrl',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && incoming().diff(existing()).changedKeys().hasOnly([
+        && incoming().diff(existing()).affectedKeys().hasOnly([
           'step',
           'order',
           'dateLabel',
@@ -478,6 +258,37 @@ service cloud.firestore {
 
     // Executive principles
     match /principles/{principleId} {
+      function isValidPrinciple(data) {
+        return data.keys().hasAll([
+            'number',
+            'order',
+            'title',
+            'summary',
+            'isPublished',
+            'updatedByUid',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'number',
+            'order',
+            'title',
+            'summary',
+            'isPublished',
+            'updatedByUid',
+            'updatedAt'
+          ])
+          && isValidString(data.number, 1, 10)
+          && (data.order is int || data.order is float)
+          && data.order >= 0
+          && data.order <= 1000
+          && isValidString(data.title, 2, 100)
+          && isValidString(data.summary, 5, 400)
+          && data.isPublished is bool
+          && isValidString(data.updatedByUid, 1, 128)
+          && data.updatedByUid == request.auth.uid
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isValidId(principleId) && (existing().isPublished == true || isAdmin());
       allow list: if existing().isPublished == true || isAdmin();
       allow create: if isAdmin()
@@ -486,16 +297,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(principleId)
         && isValidPrinciple(incoming())
-        && incoming().diff(existing()).addedKeys().hasOnly([
-          'number',
-          'order',
-          'title',
-          'summary',
-          'isPublished',
-          'updatedByUid',
-          'updatedAt'
-        ])
-        && incoming().diff(existing()).changedKeys().hasOnly([
+        && incoming().diff(existing()).affectedKeys().hasOnly([
           'number',
           'order',
           'title',
@@ -509,6 +311,68 @@ service cloud.firestore {
 
     // Blog articles
     match /blogPosts/{postId} {
+      function isValidBlogPost(data) {
+        return data.keys().hasAll([
+            'slug',
+            'title',
+            'excerpt',
+            'content',
+            'category',
+            'coverImageUrl',
+            'coverImageAlt',
+            'seoTitle',
+            'seoDescription',
+            'seoKeywords',
+            'canonicalUrl',
+            'readTimeMinutes',
+            'publishedDate',
+            'isPublished',
+            'updatedByUid',
+            'createdAt',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'slug',
+            'title',
+            'excerpt',
+            'content',
+            'category',
+            'coverImageUrl',
+            'coverImageAlt',
+            'seoTitle',
+            'seoDescription',
+            'seoKeywords',
+            'canonicalUrl',
+            'readTimeMinutes',
+            'publishedDate',
+            'isPublished',
+            'updatedByUid',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidString(data.slug, 2, 140)
+          && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+          && isValidString(data.title, 3, 160)
+          && isValidString(data.excerpt, 10, 400)
+          && isValidString(data.content, 20, 25000)
+          && isValidString(data.category, 2, 60)
+          && isValidString(data.coverImageUrl, 0, 700000)
+          && isValidString(data.coverImageAlt, 0, 240)
+          && isValidString(data.seoTitle, 0, 160)
+          && isValidString(data.seoDescription, 0, 320)
+          && isValidString(data.seoKeywords, 0, 400)
+          && isValidString(data.canonicalUrl, 0, 300)
+          && (data.readTimeMinutes is int || data.readTimeMinutes is float)
+          && data.readTimeMinutes >= 1
+          && data.readTimeMinutes <= 120
+          && isValidString(data.publishedDate, 4, 40)
+          && data.isPublished is bool
+          && isValidString(data.updatedByUid, 1, 128)
+          && data.updatedByUid == request.auth.uid
+          && data.createdAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isValidId(postId) && (existing().isPublished == true || isAdmin());
       allow list: if existing().isPublished == true || isAdmin();
       allow create: if isAdmin()
@@ -542,6 +406,53 @@ service cloud.firestore {
 
     // Photo and Media Library (admin-only management)
     match /mediaItems/{mediaId} {
+      function isValidMediaItem(data) {
+        return data.keys().hasAll([
+            'title',
+            'description',
+            'category',
+            'url',
+            'mimeType',
+            'width',
+            'height',
+            'sizeBytes',
+            'uploadedByUid',
+            'createdAt',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'title',
+            'description',
+            'category',
+            'url',
+            'storagePath',
+            'mimeType',
+            'width',
+            'height',
+            'sizeBytes',
+            'uploadedByUid',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidString(data.title, 1, 120)
+          && isValidString(data.description, 0, 400)
+          && data.category in ['profile', 'hero', 'about', 'journey', 'business', 'blog', 'seo', 'general']
+          && isValidString(data.url, 1, 700000)
+          && (!('storagePath' in data.keys()) || isValidString(data.storagePath, 0, 400))
+          && isValidString(data.mimeType, 1, 80)
+          && (data.width is int || data.width is float)
+          && data.width >= 0 && data.width <= 20000
+          && (data.height is int || data.height is float)
+          && data.height >= 0 && data.height <= 20000
+          && (data.sizeBytes is int || data.sizeBytes is float)
+          && data.sizeBytes >= 0
+          && data.sizeBytes <= 10485760
+          && isValidString(data.uploadedByUid, 1, 128)
+          && data.uploadedByUid == request.auth.uid
+          && data.createdAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isAdmin() && isValidId(mediaId);
       allow list: if isAdmin();
       allow create: if isAdmin()
@@ -570,6 +481,18 @@ service cloud.firestore {
 
     // Version history snapshots (admin-only)
     match /siteVersions/{versionId} {
+      function isValidSiteVersion(data) {
+        return data.keys().hasAll(['label', 'snapshot', 'createdByUid', 'createdAt'])
+          && data.keys().hasOnly(['label', 'snapshot', 'createdByUid', 'createdAt'])
+          && isValidString(data.label, 1, 140)
+          && data.snapshot is map
+          && data.snapshot.size() <= 60
+          && data.snapshot.keys().hasAll(['brandName', 'heroHeading', 'tagline', 'publicEmail'])
+          && isValidString(data.createdByUid, 1, 128)
+          && data.createdByUid == request.auth.uid
+          && data.createdAt == request.time;
+      }
+
       allow get: if isAdmin() && isValidId(versionId);
       allow list: if isAdmin();
       allow create: if isAdmin()
@@ -581,6 +504,40 @@ service cloud.firestore {
 
     // Visitor business inquiries (strict PII isolation)
     match /inquiries/{inquiryId} {
+      function isValidInquiry(data) {
+        return data.keys().hasAll([
+            'senderName',
+            'senderEmail',
+            'company',
+            'subject',
+            'message',
+            'status',
+            'adminNotes',
+            'createdAt',
+            'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'senderName',
+            'senderEmail',
+            'company',
+            'subject',
+            'message',
+            'status',
+            'adminNotes',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidString(data.senderName, 2, 120)
+          && data.senderEmail.matches('^[^\\s@]{1,64}@[^\\s@]{1,64}\\.[^\\s@]{2,30}$')
+          && isValidString(data.company, 0, 140)
+          && isValidString(data.subject, 2, 160)
+          && isValidString(data.message, 10, 2000)
+          && data.status in ['new', 'reviewed', 'archived']
+          && isValidString(data.adminNotes, 0, 1000)
+          && data.createdAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
       allow get: if isAdmin() && isValidId(inquiryId);
       allow list: if isAdmin();
       allow create: if isValidId(inquiryId)

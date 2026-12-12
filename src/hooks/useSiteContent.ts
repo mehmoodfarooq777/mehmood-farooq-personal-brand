@@ -25,9 +25,18 @@ import {
   type SnapshotAcceptanceInput,
 } from '../lib/siteConfigSnapshot';
 
+import {
+  PORTRAIT_CACHE_KEY,
+  readCachedPortraitPrefs,
+  writeCachedPortraitPrefs,
+} from '../lib/portraitCache';
+
 export {
   extractFirestoreTimestampMs,
+  PORTRAIT_CACHE_KEY,
+  readCachedPortraitPrefs,
   shouldAcceptSiteConfigSnapshot,
+  writeCachedPortraitPrefs,
   type SnapshotAcceptanceInput,
 };
 
@@ -84,23 +93,29 @@ interface PublicSiteState {
   principles: PrincipleItem[];
   blogPosts: BlogPost[];
   loading: boolean;
+  portraitReady: boolean;
   hasPublishedConfig: boolean;
   lastSyncedAt: number | null;
 }
 
 export function useSiteContent() {
-  const [state, setState] = useState<PublicSiteState>(() => ({
-    content: {
-      ...DEFAULT_LIVE_CONTENT,
-      ...readCachedWelcomePrefs(),
-    },
-    journeyStages: SITE_CONFIG.journey.stages,
-    principles: SITE_CONFIG.principles.items,
-    blogPosts: DEFAULT_BLOG_POSTS,
-    loading: true,
-    hasPublishedConfig: false,
-    lastSyncedAt: null,
-  }));
+  const [state, setState] = useState<PublicSiteState>(() => {
+    const cachedPortrait = readCachedPortraitPrefs();
+    return {
+      content: {
+        ...DEFAULT_LIVE_CONTENT,
+        ...readCachedWelcomePrefs(),
+        ...cachedPortrait,
+      },
+      journeyStages: SITE_CONFIG.journey.stages,
+      principles: SITE_CONFIG.principles.items,
+      blogPosts: DEFAULT_BLOG_POSTS,
+      loading: true,
+      portraitReady: Boolean(cachedPortrait.heroPortraitUrl),
+      hasPublishedConfig: false,
+      lastSyncedAt: null,
+    };
+  });
 
   useEffect(() => {
     let active = true;
@@ -141,11 +156,13 @@ export function useSiteContent() {
         ? normalizeSiteConfig(rawData)
         : DEFAULT_LIVE_CONTENT;
       writeCachedWelcomePrefs(nextContent);
+      writeCachedPortraitPrefs(nextContent);
       setState((prev) => ({
         ...prev,
         content: nextContent,
         hasPublishedConfig: exists,
         loading: false,
+        portraitReady: true,
         lastSyncedAt: Date.now(),
       }));
     };
@@ -169,7 +186,11 @@ export function useSiteContent() {
           // If server fetch fails offline, release loading lock once grace window ends
           if (active && !hasServerSync) {
             graceWindowExpired = true;
-            setState((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+            setState((prev) =>
+              prev.loading || !prev.portraitReady
+                ? { ...prev, loading: false, portraitReady: true }
+                : prev
+            );
           }
         });
     };
@@ -178,7 +199,11 @@ export function useSiteContent() {
     const graceTimer = window.setTimeout(() => {
       graceWindowExpired = true;
       if (active && !hasServerSync) {
-        setState((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+        setState((prev) =>
+          prev.loading || !prev.portraitReady
+            ? { ...prev, loading: false, portraitReady: true }
+            : prev
+        );
       }
     }, INITIAL_SERVER_GRACE_MS);
 
@@ -215,7 +240,7 @@ export function useSiteContent() {
       (err) => {
         console.warn('Public siteConfig listener fell back to defaults:', err);
         if (active) {
-          setState((prev) => ({ ...prev, loading: false }));
+          setState((prev) => ({ ...prev, loading: false, portraitReady: true }));
         }
       }
     );

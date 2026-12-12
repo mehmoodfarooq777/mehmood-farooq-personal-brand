@@ -73,6 +73,7 @@ import {
 import {
   buildValidatedPlainSnapshot,
   findSiteConfigRuleViolation,
+  summarizeSiteConfigDiagnostics,
   validateContentBeforeSave,
 } from '../lib/siteConfigValidation';
 import { applyDynamicSeoMetadata } from '../hooks/useSiteContent';
@@ -857,6 +858,17 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         authDiag.uid
       );
       if (ruleViolation) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              payload as unknown as Record<string, unknown>,
+              authDiag.uid,
+              opType,
+              'siteConfig/draft'
+            )
+          )
+        );
         setErrorMessage(`Draft blocked by client rule preflight: ${ruleViolation}`);
         return;
       }
@@ -868,6 +880,21 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         'Draft saved to Firestore. Click "Publish Changes" when ready to push all updates live.'
       );
     } catch (err) {
+      console.warn(
+        '[SiteConfig Diagnostics]',
+        JSON.stringify(
+          summarizeSiteConfigDiagnostics(
+            {
+              ...snapshot,
+              updatedByUid: user.uid,
+              updatedAt: 'SERVER_TIMESTAMP',
+            } as unknown as Record<string, unknown>,
+            user.uid,
+            opType,
+            'siteConfig/draft'
+          )
+        )
+      );
       setErrorMessage(
         reportAndFormatFirestoreError(err, opType, 'siteConfig/draft')
       );
@@ -944,6 +971,17 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         authDiag.uid
       );
       if (ruleViolation) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              payload as unknown as Record<string, unknown>,
+              authDiag.uid,
+              draftOp,
+              'siteConfig/draft'
+            )
+          )
+        );
         setErrorMessage(`Publish blocked by client rule preflight: ${ruleViolation}`);
         return;
       }
@@ -1072,6 +1110,23 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       ]);
       showNotice('Website changes published live and snapshot archived.');
     } catch (err) {
+      if (currentPath.startsWith('siteConfig/')) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              {
+                ...snapshot,
+                updatedByUid: user.uid,
+                updatedAt: 'SERVER_TIMESTAMP',
+              } as unknown as Record<string, unknown>,
+              user.uid,
+              currentOp,
+              currentPath
+            )
+          )
+        );
+      }
       setErrorMessage(
         reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
@@ -1112,6 +1167,17 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         authDiag.uid
       );
       if (ruleViolation) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              discardPayload as unknown as Record<string, unknown>,
+              authDiag.uid,
+              currentOp,
+              currentPath
+            )
+          )
+        );
         setErrorMessage(`Restore blocked by client rule preflight: ${ruleViolation}`);
         return;
       }
@@ -1121,6 +1187,23 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
       setLastDraftSavedAt(new Date().toLocaleString());
       showNotice('Discarded unpublished draft changes and reloaded live published content.');
     } catch (err) {
+      if (currentPath.startsWith('siteConfig/')) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              {
+                ...buildValidatedPlainSnapshot(draftContent),
+                updatedByUid: user.uid,
+                updatedAt: 'SERVER_TIMESTAMP',
+              } as unknown as Record<string, unknown>,
+              user.uid,
+              currentOp,
+              currentPath
+            )
+          )
+        );
+      }
       setErrorMessage(
         reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
@@ -1145,6 +1228,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         description: string;
         category: MediaCategory;
         url: string;
+        mimeType: string;
       }> = [
         {
           id: 'default_hero_portrait',
@@ -1152,6 +1236,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           description: 'Primary portrait for Hero & Profile sections.',
           category: 'profile',
           url: SITE_CONFIG.images.heroPortrait.src,
+          mimeType: 'image/webp',
         },
         {
           id: 'default_about_workspace',
@@ -1159,6 +1244,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           description: 'Editorial workspace photo for About Me section.',
           category: 'about',
           url: SITE_CONFIG.images.aboutWorkspace.src,
+          mimeType: 'image/jpeg',
         },
         {
           id: 'default_business_highway',
@@ -1166,6 +1252,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
           description: 'TITAN ROUTE DISPATCH (TRD) LLC logistics showcase photograph.',
           category: 'business',
           url: SITE_CONFIG.images.businessShowcase.src,
+          mimeType: 'image/jpeg',
         },
       ];
 
@@ -1181,7 +1268,7 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
             description: item.description,
             category: item.category,
             url: item.url,
-            mimeType: 'image/jpeg',
+            mimeType: item.mimeType,
             width: 1200,
             height: 900,
             sizeBytes: item.url.length,
@@ -1252,6 +1339,23 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
         showNotice('Default media library items are already initialized.');
       }
     } catch (err) {
+      if (currentPath.startsWith('siteConfig/')) {
+        console.warn(
+          '[SiteConfig Diagnostics]',
+          JSON.stringify(
+            summarizeSiteConfigDiagnostics(
+              {
+                ...buildValidatedPlainSnapshot(draftContent),
+                updatedByUid: user.uid,
+                updatedAt: 'SERVER_TIMESTAMP',
+              } as unknown as Record<string, unknown>,
+              user.uid,
+              currentOp,
+              currentPath
+            )
+          )
+        );
+      }
       setErrorMessage(
         reportAndFormatFirestoreError(err, currentOp, currentPath)
       );
@@ -1833,7 +1937,23 @@ export function AdminDashboard({ route, onNavigate }: AdminDashboardProps) {
     if (!user || !isAuthorized) return;
     const cleanSlug = slugifyTitle(post.slug || post.title);
     if (!SLUG_REGEX.test(cleanSlug)) {
-      setErrorMessage('Invalid article URL slug.');
+      setErrorMessage('Invalid article URL slug (use lowercase letters, numbers, and hyphens).');
+      return;
+    }
+    if (post.title.trim().length < 3) {
+      setErrorMessage('Article title must be at least 3 characters.');
+      return;
+    }
+    if (post.excerpt.trim().length < 10) {
+      setErrorMessage('Article excerpt must be at least 10 characters.');
+      return;
+    }
+    if (post.content.trim().length < 20) {
+      setErrorMessage('Article content must be at least 20 characters.');
+      return;
+    }
+    if ((post.category || 'Entrepreneurship').trim().length < 2) {
+      setErrorMessage('Article category must be at least 2 characters.');
       return;
     }
 
